@@ -263,7 +263,8 @@ export class Notifier {
         if (!this.store.getThread({ repo: repo.repo, number: issue.number })) return;
         return apply({ gone: "deleted", reply: { event: "deleted", message: r.deleted(actor) } });
       default:
-        // pinned, locked… : nothing shown, but keep the root in sync if the thread exists.
+        // status_changed, pinned, locked… : no reply, but keep the root in sync if the thread exists.
+        // A status change that closes or reopens the issue also sends `closed` or `reopened`.
         if (this.store.getThread({ repo: repo.repo, number: issue.number })) return apply();
     }
   }

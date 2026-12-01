@@ -16,8 +16,14 @@ describe("toSnapshot", () => {
       assignees: [],
       author: "ghost",
       milestone: null,
+      status: null,
       updatedAt: null,
     });
+  });
+
+  it("keeps the category and name of the issue status", () => {
+    const status = { id: 4, name: "In progress", category: "started" };
+    expect(toSnapshot({ number: 1, title: "t", html_url: "u", state: "open", user: null, status }).status).toEqual({ category: "started", name: "In progress" });
   });
 
   it("treats any state other than closed as open", () => {

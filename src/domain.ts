@@ -11,8 +11,17 @@ export interface IssueSnapshot {
   assignees: string[];
   author: string;
   milestone: string | null;
+  /** GitHub's issue status (Backlog, In progress…); null without one, absent in older snapshots. */
+  status?: IssueStatus | null;
   /** GitHub's `updated_at`, to spot out-of-order deliveries. Null when unknown. */
   updatedAt: string | null;
+}
+
+/** A GitHub issue status: match on its category, the name is the one shown in GitHub. */
+export interface IssueStatus {
+  /** backlog | planned | started | completed | not_planned | duplicate */
+  category: string;
+  name: string;
 }
 
 export type PrState = "open" | "merged" | "closed";
@@ -60,6 +69,7 @@ export interface GhIssue {
   assignees?: Array<{ login: string }> | null;
   user: { login: string } | null;
   milestone?: { title: string } | null;
+  status?: (IssueStatus & { id?: number }) | null;
   pull_request?: unknown;
   created_at?: string;
   updated_at?: string;
@@ -77,6 +87,7 @@ export function toSnapshot(issue: GhIssue): IssueSnapshot {
     assignees: (issue.assignees ?? []).map((a) => a.login),
     author: issue.user?.login ?? "ghost",
     milestone: issue.milestone?.title ?? null,
+    status: issue.status ? { category: issue.status.category, name: issue.status.name } : null,
     updatedAt: issue.updated_at ?? null,
   };
 }

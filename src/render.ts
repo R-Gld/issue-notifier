@@ -1,5 +1,5 @@
-import type { Gone, HistoryEvent, IssueSnapshot, LinkedPr } from "./domain.ts";
-import { messages, type Locale, type Messages } from "./i18n.ts";
+import type { Gone, HistoryEvent, IssueSnapshot, IssueStatus, LinkedPr } from "./domain.ts";
+import { messages, type Locale, type Messages, type OpenStatus } from "./i18n.ts";
 import { EMOJI_ICONS, type Icons } from "./icons.ts";
 
 export interface RenderOptions {
@@ -74,6 +74,23 @@ function prRef(pr: LinkedPr, issueRepo: string): string {
   return pr.repo.toLowerCase() === issueRepo.toLowerCase() ? `#${pr.number}` : `${shortName(pr.repo)}#${pr.number}`;
 }
 
+/**
+ * The icon of a GitHub status. In progress and In review share the `started` category: only the
+ * name tells them apart. Unknown categories get the plain open icon.
+ */
+function openStatus(status: IssueStatus): OpenStatus | null {
+  switch (status.category) {
+    case "backlog":
+      return "backlog";
+    case "planned":
+      return "todo";
+    case "started":
+      return /review/i.test(status.name) ? "inReview" : "inProgress";
+    default:
+      return null;
+  }
+}
+
 const TYPE_EMOJI: Record<string, string> = { bug: "🐛", feature: "✨", task: "📋" };
 
 export class Renderer {
@@ -130,7 +147,9 @@ export class Renderer {
     const s = this.t.status;
     if (gone === "transferred") return s.transferred;
     if (gone === "deleted") return s.deleted;
-    if (issue.state === "open") return s.open;
+    if (issue.state === "open")
+      // Closed issues need no status: Done, Not planned and Duplicate are their close reasons.
+      return issue.status ? s.openAs(openStatus(issue.status), plain(issue.status.name.toLowerCase())) : s.open;
     switch (issue.stateReason) {
       case "not_planned":
         return s.notPlanned;

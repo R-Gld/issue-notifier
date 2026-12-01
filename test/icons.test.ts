@@ -27,6 +27,7 @@ describe("icons", () => {
     const icons = await resolveIcons("github", chat, () => new Uint8Array(1));
     expect(icons.issueOpened).toBe(":gh-issue-opened:");
     expect(icons.prLinked).toBe(":gh-git-pull-request:");
+    expect(icons.statusInReview).toBe(":gh-status-in-review:");
     expect(create.mock.calls.map((c) => c[0])).not.toContain("gh-trash");
     expect(create).toHaveBeenCalledTimes(new Set(Object.values(GITHUB_EMOJIS)).size - 1);
     create.mockClear();

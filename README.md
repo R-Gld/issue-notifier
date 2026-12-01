@@ -148,7 +148,11 @@ events: { renamed: false }          # default reply events (see config.example.y
 
 ### GitHub icons
 
-With `icons: github`, statuses show GitHub's own octicons (issue opened, closed, not planned, merged PR…) instead of standard emojis. They are custom emojis named `gh-issue-opened`, `gh-git-merge`… (images in `assets/emojis/`). At startup the bot creates those missing from the chat server, which needs custom emojis enabled and the bot allowed to create them. If any of them can be neither found nor created (no permission, kChat emoji quota reached: 10 are needed), every status keeps its standard emoji, with a warning in the logs; the next startup tries again.
+With `icons: github`, statuses show GitHub's own octicons (issue opened, closed, not planned, merged PR…) instead of standard emojis. They are custom emojis named `gh-issue-opened`, `gh-git-merge`… (images in `assets/emojis/`). At startup the bot creates those missing from the chat server, which needs custom emojis enabled and the bot allowed to create them. If any of them can be neither found nor created (no permission, kChat emoji quota reached: 13 are needed), every status keeps its standard emoji, with a warning in the logs; the next startup tries again.
+
+### Issue statuses
+
+Open issues show their GitHub [issue status](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses) in the root post: Backlog, Todo, In progress or In review (`Open (in progress)`), each with its icon (Backlog, the default, keeps the usual open icon); issues without one stay `Open`. Status changes only update the root post, they post no reply: GitHub changes most of them on its own, on events the thread already reports (assignment, linked PR). Done, Not planned and Duplicate are close reasons, shown as before. Webhooks report changes right away (the `status_changed` action of the Issues event, already subscribed to); otherwise the reconcile refreshes every open issue. The three other status icons are drawn after GitHub's, they are not octicons.
 
 Switching icons edits every root post at the next startup, closed issues included (an edit, no notification). Replies already posted keep their old icons.
 
