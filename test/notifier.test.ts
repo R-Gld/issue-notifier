@@ -485,6 +485,17 @@ describe("issue event coverage", () => {
     expect(chat.posts).toHaveLength(1);
   });
 
+  it("follows GitHub status changes in the root, without replying", async () => {
+    await issues("opened", { ...issue1201, status: { id: 2, name: "Backlog", category: "backlog" } });
+    expect(chat.roots()[0]!.message).toContain("Statut : 🟢 Ouverte (backlog)");
+    await issues("status_changed", { ...issue1201, status: { id: 4, name: "In progress", category: "started" } }, {
+      status: { id: 4, name: "In progress", category: "started" },
+      changes: { status: { from: { id: 2, name: "Backlog", category: "backlog" } } },
+    });
+    expect(chat.roots()[0]!.message).toContain("Statut : 🚧 Ouverte (in progress)");
+    expect(chat.replies(chat.roots()[0]!.id)).toEqual([]);
+  });
+
   it("ignores comment edits and deletions, and unknown event types", async () => {
     for (const action of ["edited", "deleted"])
       await notifier.handleEvent("issue_comment", {
@@ -918,6 +929,17 @@ describe("catch-up without webhooks", () => {
     vi.spyOn(github, "listOpenIssues").mockRejectedValueOnce(new Error("GitHub down"));
     await notifier.reconcile();
     expect(store.repoSyncedAt(REPO)).toBe(mark);
+  });
+});
+
+describe("issue statuses without webhooks", () => {
+  it("refreshes the status of open issues at each reconcile, without replying", async () => {
+    await notifier.reconcile();
+    github.addIssue(toSnapshot({ ...issue1201, status: { id: 8, name: "In review", category: "started" } }));
+    await notifier.reconcile();
+    const root = chat.roots().find((p) => p.message.includes("#1201"))!;
+    expect(root.message).toContain("Statut : 👀 Ouverte (in review)");
+    expect(chat.replies(root.id)).toEqual([]);
   });
 });
 

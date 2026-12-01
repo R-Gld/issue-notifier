@@ -8,7 +8,9 @@ import { fixture, OTHER_REPO, REPO } from "./helpers.ts";
 /** Every message of a dictionary, rendered with sample arguments. */
 function renderAll(m: Messages): string[] {
   const out: string[] = [m.dateLocale, m.colon, ...Object.values(m.field), ...Object.values(m.prState), m.emptyComment];
-  for (const v of Object.values(m.status)) out.push(typeof v === "function" ? v(7) : v);
+  for (const [key, v] of Object.entries(m.status))
+    out.push(typeof v !== "function" ? v : key === "openAs" ? m.status.openAs("inProgress", "B") : (v as (n: number) => string)(7));
+  out.push(m.status.openAs(null, "B"));
   for (const [key, v] of Object.entries(m)) {
     if (typeof v !== "function") continue;
     const args = key === "closedDuplicateOf" ? [7, "B"] : ["A", "B", "C"];

@@ -8,6 +8,10 @@ export type IconSetName = (typeof ICON_SETS)[number];
 /** Status icons, the ones GitHub draws with an octicon. */
 export interface Icons {
   issueOpened: string;
+  statusBacklog: string;
+  statusTodo: string;
+  statusInProgress: string;
+  statusInReview: string;
   issueCompleted: string;
   issueNotPlanned: string;
   issueDuplicate: string;
@@ -22,6 +26,10 @@ export interface Icons {
 
 export const EMOJI_ICONS: Icons = {
   issueOpened: "🟢",
+  statusBacklog: "🟢",
+  statusTodo: "📌",
+  statusInProgress: "🚧",
+  statusInReview: "👀",
   issueCompleted: "✅",
   issueNotPlanned: "🚫",
   issueDuplicate: "🔁",
@@ -40,6 +48,10 @@ export const EMOJI_ICONS: Icons = {
  */
 export const GITHUB_EMOJIS: Record<keyof Icons, string> = {
   issueOpened: "gh-issue-opened",
+  statusBacklog: "gh-issue-opened",
+  statusTodo: "gh-status-todo",
+  statusInProgress: "gh-status-in-progress",
+  statusInReview: "gh-status-in-review",
   issueCompleted: "gh-issue-closed",
   issueNotPlanned: "gh-skip",
   issueDuplicate: "gh-duplicate",

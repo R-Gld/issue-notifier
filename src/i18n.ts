@@ -1,6 +1,18 @@
 import type { PrState } from "./domain.ts";
 import type { Icons } from "./icons.ts";
 
+/** GitHub statuses of open issues that have their own icon. */
+export type OpenStatus = "backlog" | "todo" | "inProgress" | "inReview";
+
+const STATUS_ICON: Record<OpenStatus, keyof Icons> = {
+  backlog: "statusBacklog",
+  todo: "statusTodo",
+  inProgress: "statusInProgress",
+  inReview: "statusInReview",
+};
+
+const statusIcon = (i: Icons, status: OpenStatus | null) => i[status ? STATUS_ICON[status] : "issueOpened"];
+
 export const LOCALES = ["en", "fr"] as const;
 export type Locale = (typeof LOCALES)[number];
 
@@ -25,6 +37,8 @@ export interface Messages {
   };
   status: {
     open: string;
+    /** An open issue with a GitHub status, by its name as GitHub shows it. */
+    openAs: (status: OpenStatus | null, name: string) => string;
     completed: string;
     notPlanned: string;
     duplicate: string;
@@ -73,6 +87,7 @@ const en = (i: Icons): Messages => ({
   },
   status: {
     open: `${i.issueOpened} Open`,
+    openAs: (status, name) => `${statusIcon(i, status)} Open (${name})`,
     completed: `${i.issueCompleted} Closed (completed)`,
     notPlanned: `${i.issueNotPlanned} Closed (not planned)`,
     duplicate: `${i.issueDuplicate} Closed (duplicate)`,
@@ -121,6 +136,7 @@ const fr = (i: Icons): Messages => ({
   },
   status: {
     open: `${i.issueOpened} Ouverte`,
+    openAs: (status, name) => `${statusIcon(i, status)} Ouverte (${name})`,
     completed: `${i.issueCompleted} Fermée (completed)`,
     notPlanned: `${i.issueNotPlanned} Fermée (not planned)`,
     duplicate: `${i.issueDuplicate} Fermée (doublon)`,

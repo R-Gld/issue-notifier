@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toSnapshot } from "../src/domain.ts";
+import { toSnapshot, type IssueSnapshot } from "../src/domain.ts";
 import { plain, Renderer } from "../src/render.ts";
 import { fixture, OTHER_REPO, REPO } from "./helpers.ts";
 
@@ -32,6 +32,20 @@ describe("root post", () => {
     expect(render.root({ repo: REPO, showRepo: false,  ...base, issue: { ...closed, stateReason: "duplicate" }, duplicateOf: 1150 })).toContain("🔁 Doublon de #1150");
     expect(render.root({ repo: REPO, showRepo: false,  ...base, issue: { ...open, assignees: [], type: null }, duplicateOf: null })).toMatch(/^#### 📝 [\s\S]*Assignee : —/);
     expect(render.root({ repo: REPO, showRepo: false,  prs: [], issue: open, duplicateOf: null, gone: "transferred" })).toMatch(/^#### 🐛 ~~\[#1201\]\(https:\/\/github\.com\/acme\/widgets\/issues\/1201\) ·[\s\S]*➡️ Transférée/);
+  });
+
+  it("shows the GitHub status of open issues", () => {
+    const statusLine = (status: { category: string; name: string } | null, issue: IssueSnapshot = open) =>
+      render.root({ repo: REPO, showRepo: false, issue: { ...issue, status }, prs: [], duplicateOf: null, gone: null }).split("\n")[1];
+    expect(statusLine({ category: "backlog", name: "Backlog" })).toMatch(/^Statut : 🟢 Ouverte \(backlog\) ·/);
+    expect(statusLine({ category: "planned", name: "Todo" })).toMatch(/^Statut : 📌 Ouverte \(todo\) ·/);
+    expect(statusLine({ category: "started", name: "In progress" })).toMatch(/^Statut : 🚧 Ouverte \(in progress\) ·/);
+    expect(statusLine({ category: "started", name: "In review" })).toMatch(/^Statut : 👀 Ouverte \(in review\) ·/);
+    // A status GitHub may add later keeps the plain open icon, and its name is GitHub text.
+    expect(statusLine({ category: "triage", name: "@channel" })).toMatch(/^Statut : 🟢 Ouverte \(@\u2060channel\) ·/);
+    expect(statusLine(null)).toMatch(/^Statut : 🟢 Ouverte ·/);
+    // Closed issues say their close reason, which is their status.
+    expect(statusLine({ category: "completed", name: "Done" }, closed)).toMatch(/^Statut : ✅ Fermée \(completed\)/);
   });
 
   it("does not mention unmapped assignees", () => {
