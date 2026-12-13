@@ -632,14 +632,14 @@ describe("reconcile coverage", () => {
     expect(chat.roots().map((p) => p.message)).toEqual([expect.stringContaining("#1202")]);
   });
 
-  it("marks threads of transferred issues and skips numbers that became PRs", async () => {
+  it("marks threads of transferred issues and removes those of numbers that are PRs", async () => {
     await notifier.reconcile();
     github.issues.set(1201, { kind: "transferred" });
     github.issues.set(1202, { kind: "pull_request" });
     await notifier.reconcile();
-    const [r1201, r1202] = chat.roots();
-    expect(r1201!.message).toContain("➡️ Transférée");
-    expect(r1202!.message).toContain("🟢 Ouverte");
+    const roots = chat.roots();
+    expect(roots).toHaveLength(1);
+    expect(roots[0]!.message).toContain("➡️ Transférée");
   });
 
   it("resolves a duplicate target once and remembers it", async () => {
@@ -929,6 +929,38 @@ describe("catch-up without webhooks", () => {
     vi.spyOn(github, "listOpenIssues").mockRejectedValueOnce(new Error("GitHub down"));
     await notifier.reconcile();
     expect(store.repoSyncedAt(REPO)).toBe(mark);
+  });
+});
+
+describe("pull requests sent as issues", () => {
+  const prAsIssue = { ...issue1201, number: 1210, pull_request: { url: "x" } };
+
+  it("ignores issues events about pull requests", async () => {
+    await issues("milestoned", prAsIssue, { milestone: { title: "v1" } });
+    await issues("opened", prAsIssue);
+    expect(chat.posts).toEqual([]);
+  });
+
+  it("removes threads created for pull requests, from webhooks and from the reconcile", async () => {
+    // Threads as older versions created them.
+    const fake = (number: number) => {
+      store.saveThread({ repo: REPO, issueNumber: number, channelId: "acme/github-issues", postId: `pr${number}`, state: "open", duplicateOf: null, gone: null, rootMessage: "x", snapshot: { ...toSnapshot(issue1201), number }, historyCursor: 0, historyDone: true });
+      store.recordPosted({ repo: REPO, number }, "f", "2026-12-11T15:00:00Z");
+    };
+    fake(1210);
+    fake(1211);
+    chat.posts.push({ id: "pr1210", channelId: "acme/github-issues", message: "x" }, { id: "pr1211", channelId: "acme/github-issues", message: "x" });
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+    await issues("demilestoned", prAsIssue);
+    expect(store.getThread({ repo: REPO, number: 1210 })).toBeNull();
+    expect(chat.deleted.has("pr1210")).toBe(true);
+
+    vi.spyOn(github, "getIssue").mockImplementation(async (_r, n) => (n === 1211 ? { kind: "pull_request" } : { kind: "deleted" }));
+    await notifier.reconcile();
+    expect(store.getThread({ repo: REPO, number: 1211 })).toBeNull();
+    expect(chat.deleted.has("pr1211")).toBe(true);
+    expect(store.wasPosted({ repo: REPO, number: 1211 }, "f", "2026-12-11T15:00:00Z", 0)).toBe(false);
   });
 });
 

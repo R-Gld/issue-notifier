@@ -9,6 +9,8 @@ export interface Chat {
   createPost(channelId: string, message: string, rootId?: string): Promise<string>;
   /** Throws PostMissingError when the post was deleted. */
   editPost(postId: string, message: string): Promise<void>;
+  /** Deletes a post, with its replies when it is a root. A post already gone is not an error. */
+  deletePost(postId: string): Promise<void>;
   /** Channel holding a post, or null if the post is gone. */
   postChannel(postId: string): Promise<string | null>;
   /** Whether a custom emoji of that name exists. */
@@ -61,6 +63,16 @@ export class KChat implements Chat {
       return (await this.request<{ channel_id: string }>("GET", `/posts/${postId}`)).channel_id;
     } catch (err) {
       if (err instanceof HttpError && (err.status === 404 || err.status === 403)) return null;
+      throw err;
+    }
+  }
+
+  async deletePost(postId: string): Promise<void> {
+    try {
+      await this.request("DELETE", `/posts/${postId}`);
+    } catch (err) {
+      // 403 is not swallowed: the post is still there, the next attempt may be allowed.
+      if (err instanceof HttpError && err.status === 404) return;
       throw err;
     }
   }

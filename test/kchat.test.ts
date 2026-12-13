@@ -72,6 +72,18 @@ describe("KChat", () => {
     await expect(kchat.editPost("bad", "x")).rejects.not.toBeInstanceOf(PostMissingError);
   });
 
+  it("deletes posts, ignoring those already gone", async () => {
+    const { calls } = mockFetch(
+      on("DELETE", "/posts/p1", { body: {} }),
+      on("DELETE", "/posts/gone", { status: 404 }),
+      on("DELETE", "/posts/bad", { status: 403 }),
+    );
+    await kchat.deletePost("p1");
+    expect(calls[0]).toMatchObject({ method: "DELETE", url: `${URL_}/api/v4/posts/p1` });
+    await kchat.deletePost("gone");
+    await expect(kchat.deletePost("bad")).rejects.toBeInstanceOf(HttpError);
+  });
+
   it("reads the channel of a post, or null when it is gone", async () => {
     mockFetch(
       on("GET", "/posts/p1", { body: { id: "p1", channel_id: "c7" } }),
