@@ -139,6 +139,14 @@ export class Store {
     })();
   }
 
+  /** Forgets an issue's thread, its linked PRs and posted replies. */
+  deleteThread(ref: IssueRef): void {
+    this.db.transaction(() => {
+      for (const table of ["threads", "linked_prs", "posted"])
+        this.db.prepare(`DELETE FROM ${table} WHERE repo = ? AND issue_number = ?`).run(key(ref.repo), ref.number);
+    })();
+  }
+
   /** Records a reply posted in an issue's thread, so the same event is never posted twice. */
   recordPosted(ref: IssueRef, fingerprint: string, at: string): void {
     this.db.prepare(`INSERT INTO posted (repo, issue_number, fingerprint, at) VALUES (?, ?, ?, ?)`).run(key(ref.repo), ref.number, fingerprint, at);

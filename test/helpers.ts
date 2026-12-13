@@ -62,6 +62,10 @@ export class FakeChat implements Chat {
     post.message = message;
   }
 
+  async deletePost(postId: string): Promise<void> {
+    this.deleted.add(postId);
+  }
+
   async postChannel(postId: string): Promise<string | null> {
     const post = this.posts.find((p) => p.id === postId);
     return post && !this.deleted.has(postId) ? post.channelId : null;

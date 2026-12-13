@@ -193,6 +193,8 @@ export class Notifier {
   }
 
   private async onIssues(repo: RepoConfig, p: IssuesPayload): Promise<void> {
+    // GitHub also sends `issues` events for pull requests (milestoned, demilestoned…).
+    if (p.issue.pull_request) return this.dropPullRequestThread(repo, p.issue.number);
     if (isBot(p.sender)) return;
     const issue = toSnapshot(p.issue);
     const actor = p.sender.login;
@@ -348,6 +350,16 @@ export class Notifier {
       max: MAX_PR_REFS,
     });
     return false;
+  }
+
+  /** Removes a thread created for a pull request taken for an issue (before 1.4.1), if any. */
+  private async dropPullRequestThread(repo: RepoConfig, number: number): Promise<void> {
+    const ref = { repo: repo.repo, number };
+    const thread = this.store.getThread(ref);
+    if (!thread) return;
+    await this.chat.deletePost(thread.postId);
+    this.store.deleteThread(ref);
+    log.warn("thread of a pull request removed", { repo: repo.repo, issue: number, postId: thread.postId });
   }
 
   private async findDuplicate(repo: RepoConfig, issueNumber: number): Promise<number | null> {
@@ -543,7 +555,7 @@ export class Notifier {
     const ref = { repo: repo.repo, number };
     try {
       const lookup = known ? ({ kind: "issue", issue: known } as const) : await this.github.getIssue(repo.repo, number);
-      if (lookup.kind === "pull_request") return;
+      if (lookup.kind === "pull_request") return this.dropPullRequestThread(repo, number);
       if (lookup.kind !== "issue") {
         const thread = this.store.getThread(ref);
         if (thread) await this.apply(repo, thread.snapshot, { gone: lookup.kind });
