@@ -109,7 +109,7 @@ describe("store", () => {
 
   it("keeps an announcement's follow-up across edits, and starts over when it points to another PR", () => {
     const store = new Store(":memory:");
-    const base = { postId: "p1", channelId: "c1", repo: "Acme/Widgets", number: 1, poster: "rob", mentions: ["jane"], announcedAt: "2026-12-01" };
+    const base = { postId: "p1", channelId: "c1", repo: "Acme/Widgets", number: 1, poster: "rob", mentions: ["jane"], announcedAt: "2026-12-01", eventsAt: "2026-12-01" };
     store.upsertPrPost(base);
     store.updatePrPost("p1", { reactions: ["eyes"], remindedAt: "2026-12-05", done: true });
     store.upsertPrPost({ ...base, mentions: [] });
@@ -120,5 +120,26 @@ describe("store", () => {
     expect(store.prPostsOf("Acme/Gizmos", 2).map((p) => p.postId)).toEqual(["p1"]);
     store.updatePrPost("missing", { done: true });
     expect(store.prPost("missing")).toBeNull();
+  });
+
+  it("adds thread events to announcements recorded by 1.5.x", () => {
+    const dir = mkdtempSync(join(tmpdir(), "store-"));
+    try {
+      const path = join(dir, "db.sqlite");
+      const old = new Database(path);
+      old.exec(`CREATE TABLE pr_posts (post_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, repo TEXT NOT NULL, number INTEGER NOT NULL,
+        poster TEXT NOT NULL, mentions TEXT NOT NULL, announced_at TEXT NOT NULL, reactions TEXT NOT NULL DEFAULT '[]',
+        reminded_at TEXT, done INTEGER NOT NULL DEFAULT 0)`);
+      old.exec(`INSERT INTO pr_posts (post_id, channel_id, repo, number, poster, mentions, announced_at) VALUES ('p1', 'c1', 'a/b', 1, 'rob', '[]', '2026-12-01')`);
+      old.close();
+      const store = new Store(path);
+      expect(store.prPost("p1")).toMatchObject({ number: 1, eventsAt: null });
+      store.updatePrPost("p1", { eventsAt: "2026-12-14" });
+      expect(store.prPost("p1")!.eventsAt).toBe("2026-12-14");
+      store.close();
+      new Store(path).close(); // already migrated: nothing to do
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

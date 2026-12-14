@@ -151,25 +151,30 @@ export class PrFollowUp {
   /** Records the announcements posted, edited or deleted since the previous scan. */
   private async scan(channelId: string): Promise<void> {
     const lookback = this.config.pullRequests!.lookbackDays * DAY_MS;
-    const since = this.store.chatCursor(channelId) ?? this.now().getTime() - lookback;
+    const known = this.store.chatCursor(channelId);
+    // The first scan reads past announcements: what already happened to them is not news.
+    const firstScan = known === null;
+    const since = known ?? this.now().getTime() - lookback;
     const posts = await this.chat.channelPosts(channelId, since);
     const me = await this.chat.me();
     let cursor = since;
     for (const post of posts.sort((a, b) => a.createAt - b.createAt)) {
       cursor = Math.max(cursor, post.updateAt, post.deleteAt);
       if (post.rootId || post.type || post.userId === me) continue;
-      await this.record(channelId, post);
+      await this.record(channelId, post, firstScan);
     }
     this.store.setChatCursor(channelId, cursor);
   }
 
-  private async record(channelId: string, post: ChatPost): Promise<void> {
+  private async record(channelId: string, post: ChatPost, firstScan: boolean): Promise<void> {
     const parsed = post.deleteAt ? null : parseAnnouncement(post.message);
     if (!parsed) {
       if (this.store.prPost(post.id)) this.store.deletePrPost(post.id);
       return;
     }
     const poster = (await this.chat.username(post.userId)).toLowerCase();
+    const prev = this.store.prPost(post.id);
+    const otherPr = prev !== null && (prev.repo !== parsed.repo || prev.number !== parsed.number);
     this.store.upsertPrPost({
       postId: post.id,
       channelId,
@@ -178,6 +183,9 @@ export class PrFollowUp {
       poster,
       mentions: parsed.mentions.filter((m) => m !== poster),
       announcedAt: new Date(post.createAt).toISOString(),
+      // A new announcement reports what happens from its posting on; one found by the first scan,
+      // or edited to point to another PR, only from now.
+      eventsAt: firstScan || otherPr ? this.now().toISOString() : new Date(post.createAt).toISOString(),
     });
   }
 
@@ -191,6 +199,7 @@ export class PrFollowUp {
         return this.store.updatePrPost(post.postId, { done: true });
       }
       await this.react(post, desiredReactions(pr, this.icons));
+      await this.postEvents(channel, post, pr);
       this.store.updatePrPost(post.postId, { done: pr.state !== "open" });
       if (remind) await this.remind(channel, post, pr);
     } catch (err) {
@@ -221,6 +230,23 @@ export class PrFollowUp {
       }
     } finally {
       this.store.updatePrPost(post.postId, { reactions: [...present] });
+    }
+  }
+
+  /**
+   * Replies in the announcement's thread for each approval, then for the merge or closing, that
+   * happened since the last ones posted. Nobody is mentioned: it is the thread's history.
+   */
+  private async postEvents(channel: PrChannelConfig, post: PrPostRow, pr: PrActivity): Promise<void> {
+    if (!post.eventsAt) return this.store.updatePrPost(post.postId, { eventsAt: this.now().toISOString() });
+    const t = messages(channel.locale, this.icons);
+    const bold = (login: string) => `**${login}**`;
+    const events = pr.reviews.filter((r) => r.state === "approved").map((r) => ({ at: r.at, message: t.prApprovedBy(bold(r.user)) }));
+    if (pr.closed) events.push({ at: pr.closed.at, message: (pr.state === "merged" ? t.prMergedBy : t.prClosedBy)(bold(pr.closed.by)) });
+    for (const e of events.filter((e) => e.at > post.eventsAt!).sort((a, b) => a.at.localeCompare(b.at))) {
+      await this.chat.createPost(post.channelId, e.message, post.postId);
+      this.store.updatePrPost(post.postId, { eventsAt: e.at });
+      log.info("pull request event posted", { channel: channel.channel, pr: `${post.repo}#${post.number}` });
     }
   }
 
