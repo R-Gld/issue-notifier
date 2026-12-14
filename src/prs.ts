@@ -59,7 +59,8 @@ export interface Turn {
 export function turn(pr: PrActivity, announcedAt: string): Turn | null {
   if (pr.state !== "open" || pr.draft) return null;
   const lastReview = pr.reviews.at(-1)?.at;
-  if (!lastReview) return { wait: "review", on: "reviewers", since: announcedAt };
+  // A PR announced as a draft waits on reviewers from the moment it is ready, not from its announcement.
+  if (!lastReview) return { wait: "review", on: "reviewers", since: pr.readyAt && pr.readyAt > announcedAt ? pr.readyAt : announcedAt };
   if (pr.authorActiveAt && pr.authorActiveAt > lastReview) return { wait: "rereview", on: "reviewers", since: pr.authorActiveAt };
   return { wait: verdict(pr.reviews) === "approved" ? "merge" : "changes", on: "author", since: lastReview };
 }
@@ -75,9 +76,10 @@ export function addBusinessDays(from: string, days: number, timezone: string): D
   return new Date(t);
 }
 
-/** Reactions an announcement should carry: where the reviews stand, then merged or closed. */
+/** Reactions an announcement should carry: where the reviews stand, then merged or closed. None on drafts. */
 export function desiredReactions(pr: PrActivity, icons: Icons): string[] {
   const out: string[] = [];
+  if (pr.state === "open" && pr.draft) return out;
   const v = verdict(pr.reviews);
   if (v) out.push(icons[v === "approved" ? "reviewApproved" : v === "changes_requested" ? "reviewChangesRequested" : "reviewCommented"]);
   if (pr.state !== "open") out.push(icons[pr.state === "merged" ? "prMerged" : "prClosed"]);

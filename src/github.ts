@@ -22,6 +22,8 @@ export interface PrActivity {
   reviews: Array<{ user: string; state: ReviewState; at: string }>;
   /** The author's last push, comment, reply or review request; null if none. */
   authorActiveAt: string | null;
+  /** When the PR last left draft; null if it never was one. */
+  readyAt: string | null;
 }
 
 export interface GitHubApi {
@@ -246,6 +248,7 @@ export class GitHub implements GitHubApi {
     const author = pr.user.login.toLowerCase();
     const reviews: PrActivity["reviews"] = [];
     let authorActiveAt: string | null = null;
+    let readyAt: string | null = null;
     const authorActive = (at: string | undefined) => {
       if (at && (!authorActiveAt || at > authorActiveAt)) authorActiveAt = at;
     };
@@ -257,8 +260,11 @@ export class GitHub implements GitHubApi {
         case "committed":
           authorActive(e.committer?.date);
           break;
-        case "head_ref_force_pushed":
         case "ready_for_review":
+          if (e.created_at && (!readyAt || e.created_at > readyAt)) readyAt = e.created_at;
+          authorActive(e.created_at);
+          break;
+        case "head_ref_force_pushed":
           authorActive(e.created_at);
           break;
         case "commented":
@@ -280,6 +286,7 @@ export class GitHub implements GitHubApi {
       requestedReviewers: (pr.requested_reviewers ?? []).filter((u) => !isBot(u)).map((u) => u.login),
       reviews: reviews.sort((a, b) => a.at.localeCompare(b.at)),
       authorActiveAt,
+      readyAt,
     };
   }
 

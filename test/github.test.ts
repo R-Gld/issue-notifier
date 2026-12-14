@@ -286,6 +286,8 @@ describe("GitHub polling helpers", () => {
             { event: "commented", user: actor("pr-author"), created_at: "2026-12-02T10:00:00Z" },
             { event: "review_requested", actor: actor("pr-author"), created_at: "2026-12-01T08:00:00Z" },
             { event: "head_ref_force_pushed", actor: actor("pr-author"), created_at: "2026-12-02T11:00:00Z" },
+            { event: "ready_for_review", actor: actor("pr-author"), created_at: "2026-12-01T07:00:00Z" },
+            { event: "ready_for_review", actor: actor("pr-author"), created_at: "2026-12-01T06:00:00Z" },
             { event: "labeled", actor: actor("pr-author"), created_at: "2026-12-09T09:00:00Z" },
           ],
         }),
@@ -300,6 +302,7 @@ describe("GitHub polling helpers", () => {
           { user: "rob-dev", state: "changes_requested", at: "2026-12-02T09:00:00Z" },
         ],
         authorActiveAt: "2026-12-03T09:00:00Z",
+        readyAt: "2026-12-01T07:00:00Z",
       });
     });
 

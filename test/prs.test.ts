@@ -15,6 +15,7 @@ const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
   requestedReviewers: [],
   reviews: [],
   authorActiveAt: null,
+  readyAt: null,
   ...extra,
 });
 
@@ -53,6 +54,11 @@ describe("turn", () => {
 
   it("waits on reviewers until someone reviews", () => {
     expect(turn(activity({ authorActiveAt: "2026-12-05T00:00:00Z" }), announced)).toEqual({ wait: "review", on: "reviewers", since: announced });
+  });
+
+  it("counts from when a draft became ready", () => {
+    expect(turn(activity({ readyAt: "2026-12-10T00:00:00Z" }), announced)).toMatchObject({ since: "2026-12-10T00:00:00Z" });
+    expect(turn(activity({ readyAt: "2026-11-10T00:00:00Z" }), announced)).toMatchObject({ since: announced });
   });
 
   it("then on the author, to address comments or merge", () => {
@@ -96,6 +102,8 @@ describe("desiredReactions", () => {
       "gh-git-merge",
     ]);
     expect(desiredReactions(activity({ state: "closed" }), github)).toEqual(["gh-git-pull-request-closed"]);
+    expect(desiredReactions(activity({ draft: true, reviews: [review("a", "commented", "1")] }), github)).toEqual([]);
+    expect(desiredReactions(activity({ draft: true, state: "closed" }), github)).toEqual(["gh-git-pull-request-closed"]);
   });
 
   it("uses standard emoji names without custom emojis", () => {
@@ -203,6 +211,25 @@ describe("PrFollowUp", () => {
     now = days(10);
     await prs.sweep({ remind: true });
     expect(chat.replies(post.id)).toEqual([]);
+  });
+
+  it("stays silent while the PR is a draft, and counts from when it is ready", async () => {
+    const post = chat.say(CHANNEL, "u-rob", `${LINK} @jane.doe`, MONDAY);
+    setPr({ reviews: [review("alice-dev", "commented", "2026-12-14T10:00:00Z")] });
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual(["eyes"]);
+    setPr({ draft: true, reviews: [review("alice-dev", "commented", "2026-12-14T10:00:00Z")] });
+    now = days(10);
+    await prs.sweep({ remind: true });
+    expect(chat.reactionsOf(post.id)).toEqual([]);
+    expect(chat.replies(post.id)).toEqual([]);
+    setPr({ readyAt: days(10).toISOString() });
+    now = days(11);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual([]);
+    now = days(14); // two business days after a Thursday
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual(["🆙 @jane.doe cette PR attend une review"]);
   });
 
   it("swaps outdated reactions", async () => {
