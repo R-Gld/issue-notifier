@@ -298,6 +298,9 @@ export class PrFollowUp {
     const me = username.toLowerCase();
     const channels = this.config.pullRequests?.channels ?? [];
     const t = messages(channels[0]?.locale ?? "en", this.icons).prStatus;
+    const icons = this.config.pullRequests?.statusIcons ?? {};
+    const prIcon = icons.pr ?? this.icons.prOpen;
+    const threadIcon = icons.thread ?? "💬";
     const toReview: Array<{ since: string; line: string }> = [];
     const mine: Array<{ since: string; line: string }> = [];
     const seen = new Set<string>();
@@ -312,8 +315,11 @@ export class PrFollowUp {
         const author = this.config.team.get(pr.author.toLowerCase())?.toLowerCase() ?? post.poster;
         const now = turn(pr, post.announcedAt);
         const since = now?.since ?? post.announcedAt;
+        const waiting = now ? ` ${t.waiting(businessDaysBetween(since, this.now(), this.config.reconcile.timezone))}` : "";
+        // The oldest announcement of the PR: kChat opens a permalink of its own host in the app.
+        const thread = `${this.config.kchat.url}/${channel.kchatTeam}/pl/${post.postId}`;
         const describe = (state: string) =>
-          `- ${prLink(pr)} ${plain(pr.title)} · ${state}${now ? ` ${t.waiting(businessDaysBetween(since, this.now(), this.config.reconcile.timezone))}` : ""}`;
+          `- ${prIcon} ${prLink(pr)} ${plain(pr.title)} · ${state}${waiting} · ${threadIcon} [${t.thread}](${thread})`;
         if (author === me) mine.push({ since, line: describe(t.state[now?.wait ?? "draft"]) });
         else if (now?.on === "reviewers" && this.mentions(now, post, pr).includes(me)) toReview.push({ since, line: describe(t.state[now.wait]) });
       }

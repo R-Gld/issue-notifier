@@ -86,6 +86,8 @@ export interface Messages {
     noneOfYours: string;
     /** Nothing at all: no section is shown. */
     allClear: string;
+    /** Label of the link to the announcement's thread. */
+    thread: string;
     /** How long the PR has been waiting, in business days. */
     waiting: (days: number) => string;
     state: Record<PrWait | "draft", string>;
@@ -152,6 +154,7 @@ const en = (i: Icons): Messages => ({
     nothingToReview: "_No pull request is waiting for your review._",
     noneOfYours: "_You have no open pull request._",
     allClear: "Nothing to review, and no open pull request of yours. 🎉",
+    thread: "the thread",
     waiting: (d) => (d === 0 ? "since today" : `for ${d} business day${d > 1 ? "s" : ""}`),
     state: {
       review: "👀 waiting for a review",
@@ -231,6 +234,7 @@ const fr = (i: Icons): Messages => ({
     nothingToReview: "_Aucune PR n'attend ta review._",
     noneOfYours: "_Tu n'as aucune PR ouverte._",
     allClear: "Rien à reviewer, et aucune PR ouverte à ton nom. 🎉",
+    thread: "le thread",
     waiting: (d) => (d === 0 ? "depuis aujourd'hui" : `depuis ${d} jour${d > 1 ? "s" : ""} ouvré${d > 1 ? "s" : ""}`),
     state: {
       review: "👀 en attente de review",

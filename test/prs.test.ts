@@ -860,6 +860,9 @@ describe("PrFollowUp, edge cases", () => {
 
   describe("status command", () => {
     let prs: PrFollowUp;
+    /** The status without its line decorations (icons, thread links), tested on their own below. */
+    const plainStatus = async (p: PrFollowUp, user: string) =>
+      (await p.status(user)).replace(/ · 💬 \[(le|the) thread\]\([^)]*\)/g, "").replace(/^- 🟢 /gm, "- ");
     const announce = (n: number, who: string, at: number, mentions = "") => chat.say(CHANNEL, who, `${PR(n)} ${mentions}`, at);
     const setAs = (n: number, extra: Partial<PrActivity>) =>
       github.activity.set(`${REPO}#${n}`, activity({ title: `PR ${n}`, url: `https://github.com/Acme/Widgets/pull/${n}`, ...extra }));
@@ -870,7 +873,7 @@ describe("PrFollowUp, edge cases", () => {
     });
 
     it("says so cleanly when there is nothing", async () => {
-      expect(await prs.status("jane.doe")).toBe("#### 🔍 Tes pull requests\nRien à reviewer, et aucune PR ouverte à ton nom. 🎉");
+      expect(await plainStatus(prs, "jane.doe")).toBe("#### 🔍 Tes pull requests\nRien à reviewer, et aucune PR ouverte à ton nom. 🎉");
     });
 
     it("lists the PRs waiting for my review, then mine, the longest waiting first", async () => {
@@ -891,7 +894,7 @@ describe("PrFollowUp, edge cases", () => {
       setAs(7, { author: "rob-dev", requestedReviewers: ["jane-gh"] });
       setAs(8, { author: "rob-dev", state: "merged" });
       await prs.sweep({ remind: false });
-      expect(await prs.status("Jane.Doe")).toBe(
+      expect(await plainStatus(prs, "Jane.Doe")).toBe(
         [
           "#### 🔍 Tes pull requests",
           "**À reviewer** (1)\n- [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés",
@@ -913,11 +916,11 @@ describe("PrFollowUp, edge cases", () => {
       setAs(1, { author: "rob-dev", requestedReviewers: ["Jane-GH"] });
       setAs(2, { author: "jane-gh", reviews: [review("alice-dev", "commented", at(MONDAY)), review("rob-dev", "approved", at(MONDAY))], authorActiveAt: at(MONDAY + DAY) });
       await prs.sweep({ remind: false });
-      const status = await prs.status("jane.doe");
+      const status = await plainStatus(prs, "jane.doe");
       expect(status).toContain("**À reviewer** (1)\n- [Widgets#1]");
       expect(status).toContain("**Les tiennes** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 🔁 nouvelles modifications en attente de review depuis 2 jours ouvrés");
       // Rob, who announced it, sees it as one he reviews again, not as his.
-      expect(await prs.status("rob.dev")).toBe(
+      expect(await plainStatus(prs, "rob.dev")).toBe(
         "#### 🔍 Tes pull requests\n\n**À reviewer** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 🔁 nouvelles modifications en attente de review depuis 2 jours ouvrés\n\n**Les tiennes** (1)\n- [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés",
       );
     });
@@ -929,17 +932,17 @@ describe("PrFollowUp, edge cases", () => {
       setAs(2, { author: "rob-dev", draft: true });
       await prs.sweep({ remind: false });
       setAs(1, { author: "rob-dev", state: "merged" });
-      expect(await prs.status("jane.doe")).toBe("#### 🔍 Tes pull requests\nRien à reviewer, et aucune PR ouverte à ton nom. 🎉");
+      expect(await plainStatus(prs, "jane.doe")).toBe("#### 🔍 Tes pull requests\nRien à reviewer, et aucune PR ouverte à ton nom. 🎉");
       // Rob's own list keeps his draft only.
-      expect(await prs.status("rob.dev")).toContain("**Les tiennes** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 📝 draft");
+      expect(await plainStatus(prs, "rob.dev")).toContain("**Les tiennes** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 📝 draft");
     });
 
     it("shows an empty section when only the other one has PRs", async () => {
       announce(1, "u-rob", MONDAY, "@jane.doe");
       setAs(1, { author: "rob-dev" });
       await prs.sweep({ remind: false });
-      expect(await prs.status("rob.dev")).toContain("**À reviewer** (0)\n_Aucune PR n'attend ta review._\n\n**Les tiennes** (1)");
-      expect(await prs.status("jane.doe")).toContain("**Les tiennes** (0)\n_Tu n'as aucune PR ouverte._");
+      expect(await plainStatus(prs, "rob.dev")).toContain("**À reviewer** (0)\n_Aucune PR n'attend ta review._\n\n**Les tiennes** (1)");
+      expect(await plainStatus(prs, "jane.doe")).toContain("**Les tiennes** (0)\n_Tu n'as aucune PR ouverte._");
     });
 
     it("lists a PR announced twice once, and skips those GitHub no longer knows", async () => {
@@ -951,7 +954,7 @@ describe("PrFollowUp, edge cases", () => {
       setAs(2, { author: "rob-dev" });
       github.activity.delete(`${REPO}#2`);
       store.updatePrPost(store.activePrPosts(CHANNEL).find((p) => p.number === 2)?.postId ?? "", { done: false });
-      expect(await prs.status("jane.doe")).toContain("**À reviewer** (1)\n- [Widgets#1]");
+      expect(await plainStatus(prs, "jane.doe")).toContain("**À reviewer** (1)\n- [Widgets#1]");
     });
 
     it("writes in the language of the first PR channel, and links unusual URLs as they are", async () => {
@@ -959,20 +962,35 @@ describe("PrFollowUp, edge cases", () => {
       announce(1, "u-rob", MONDAY, "@jane.doe");
       setAs(1, { author: "rob-dev", url: "https://example.com/x" });
       await prs.sweep({ remind: false });
-      expect(await prs.status("jane.doe")).toBe(
+      expect(await plainStatus(prs, "jane.doe")).toBe(
         "#### 🔍 Your pull requests\n\n**To review** (1)\n- [https://example.com/x](https://example.com/x) PR 1 · 👀 waiting for a review for 3 business days\n\n**Yours** (0)\n_You have no open pull request._",
       );
       expect(prs.statusSent()).toBe("📬 Your pull request status is in your direct messages.");
       expect(new PrFollowUp(testConfig(), store, chat, github).statusSent()).toBe("📬 Your pull request status is in your direct messages.");
-      expect(await new PrFollowUp(testConfig(), store, chat, github).status("x")).toContain("Nothing to review");
+      expect(await plainStatus(new PrFollowUp(testConfig(), store, chat, github), "x")).toContain("Nothing to review");
     });
 
     it("neutralises mentions and links in PR titles", async () => {
       announce(1, "u-rob", MONDAY, "@jane.doe");
       setAs(1, { author: "rob-dev", title: "Ping @channel see https://evil.example" });
       await prs.sweep({ remind: false });
-      const status = await prs.status("jane.doe");
+      const status = await plainStatus(prs, "jane.doe");
       expect(status).toContain("Ping @\u2060channel see `https://evil.example`");
+    });
+
+    it("links each PR on GitHub and its announcement's thread in kChat, with the configured emojis", async () => {
+      const post = announce(1, "u-rob", MONDAY, "@jane.doe");
+      announce(1, "u-rob", MONDAY + 1000, "@jane.doe rappel");
+      setAs(1, { author: "rob-dev" });
+      await prs.sweep({ remind: false });
+      const line = (pr: string, thread: string) =>
+        `- ${pr} [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés · ${thread} [le thread](https://chat.example.com/acme/pl/${post.id})`;
+      expect(await prs.status("jane.doe")).toContain(`**À reviewer** (1)\n${line("🟢", "💬")}\n`);
+      const custom = setup({ statusIcons: { pr: ":github_better:", thread: ":kchat-logo:" } });
+      expect(await custom.status("jane.doe")).toContain(`**À reviewer** (1)\n${line(":github_better:", ":kchat-logo:")}\n`);
+      const octicons = Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([k, v]) => [k, `:${v}:`])) as unknown as Icons;
+      const github_ = new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, github, { icons: octicons, now: () => now });
+      expect(await github_.status("jane.doe")).toContain(line(":gh-git-pull-request:", "💬"));
     });
 
     it("sends the status as a direct message", async () => {

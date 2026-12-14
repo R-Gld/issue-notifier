@@ -99,6 +99,8 @@ const fileSchema = z.object({
       cron: z.string().default("0 9-17 * * 1-5"),
       /** How far back the first scan of a channel reads announcements. */
       lookbackDays: z.number().int().positive().default(30),
+      /** Emojis of the status command's lines, before the PR and its thread: `:name:` or a standard emoji. */
+      statusIcons: z.object({ pr: z.string().min(1).optional(), thread: z.string().min(1).optional() }).default({}),
     })
     .optional(),
 });
@@ -141,6 +143,8 @@ export interface PrConfig {
   remindAfterDays: number;
   cron: string;
   lookbackDays: number;
+  /** Unset: the PR icon of the icon set, and 💬. */
+  statusIcons: { pr?: string; thread?: string };
 }
 
 export interface Config {
