@@ -186,6 +186,15 @@ A slash command, for instance `/desktop-pr-status`, sends whoever types it a dir
 - **To review**: those waiting on them as a reviewer (asked in the announcement, or requested on GitHub and listed in `team`), with how long they have waited;
 - **Yours**: their own (by `team`, or as the announcer), with where each stands: waiting for a review, comments to address, approved and ready to merge, draft.
 
+Each PR links to GitHub, with where it stands and a link to its announcement's thread in kChat on a line under it. Their emojis default to the PR icon of the icon set and 💬; set your own (custom emojis as `:name:`) with:
+
+```yaml
+pullRequests:
+  statusIcons:
+    pr: ":github_better:"
+    thread: ":kchat-logo:"
+```
+
 The longest waiting come first; with nothing to show, the message says so. The command answers right away, only to them, that the status is in their direct messages: it asks GitHub about each PR, which may take longer than kChat waits for an answer.
 
 To set it up:
