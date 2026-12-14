@@ -318,8 +318,9 @@ export class PrFollowUp {
         const waiting = now ? ` ${t.waiting(businessDaysBetween(since, this.now(), this.config.reconcile.timezone))}` : "";
         // The oldest announcement of the PR: kChat opens a permalink of its own host in the app.
         const thread = `${this.config.kchat.url}/${channel.kchatTeam}/pl/${post.postId}`;
+        // The PR on its line, where it stands and its thread under it.
         const describe = (state: string) =>
-          `- ${prIcon} ${prLink(pr)} ${plain(pr.title)} · ${state}${waiting} · ${threadIcon} [${t.thread}](${thread})`;
+          `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting} · ${threadIcon} [${t.thread}](${thread})`;
         if (author === me) mine.push({ since, line: describe(t.state[now?.wait ?? "draft"]) });
         else if (now?.on === "reviewers" && this.mentions(now, post, pr).includes(me)) toReview.push({ since, line: describe(t.state[now.wait]) });
       }

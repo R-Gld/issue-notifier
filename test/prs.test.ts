@@ -860,9 +860,12 @@ describe("PrFollowUp, edge cases", () => {
 
   describe("status command", () => {
     let prs: PrFollowUp;
-    /** The status without its line decorations (icons, thread links), tested on their own below. */
+    /** The status without its layout and decorations (icons, thread links), tested on their own below. */
     const plainStatus = async (p: PrFollowUp, user: string) =>
-      (await p.status(user)).replace(/ · 💬 \[(le|the) thread\]\([^)]*\)/g, "").replace(/^- 🟢 /gm, "- ");
+      (await p.status(user))
+        .replace(/ · 💬 \[(le|the) thread\]\([^)]*\)/g, "")
+        .replace(/\n {2}- /g, " · ")
+        .replace(/^- 🟢 /gm, "- ");
     const announce = (n: number, who: string, at: number, mentions = "") => chat.say(CHANNEL, who, `${PR(n)} ${mentions}`, at);
     const setAs = (n: number, extra: Partial<PrActivity>) =>
       github.activity.set(`${REPO}#${n}`, activity({ title: `PR ${n}`, url: `https://github.com/Acme/Widgets/pull/${n}`, ...extra }));
@@ -984,7 +987,7 @@ describe("PrFollowUp, edge cases", () => {
       setAs(1, { author: "rob-dev" });
       await prs.sweep({ remind: false });
       const line = (pr: string, thread: string) =>
-        `- ${pr} [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés · ${thread} [le thread](https://chat.example.com/acme/pl/${post.id})`;
+        `- ${pr} [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1\n  - 👀 en attente de review depuis 3 jours ouvrés · ${thread} [le thread](https://chat.example.com/acme/pl/${post.id})`;
       expect(await prs.status("jane.doe")).toContain(`**À reviewer** (1)\n${line("🟢", "💬")}\n`);
       const custom = setup({ statusIcons: { pr: ":github_better:", thread: ":kchat-logo:" } });
       expect(await custom.status("jane.doe")).toContain(`**À reviewer** (1)\n${line(":github_better:", ":kchat-logo:")}\n`);
