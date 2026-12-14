@@ -15,6 +15,7 @@ const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
   requestedReviewers: [],
   reviews: [],
   authorActiveAt: null,
+  readyAt: null,
   ...extra,
 });
 
@@ -27,8 +28,30 @@ describe("parseAnnouncement", () => {
     ).toEqual({ repo: "acme/widgets", number: 42, mentions: ["jane.doe", "rob-dev"] });
   });
 
+  it("reads PR links in any form people paste them", () => {
+    for (const message of [
+      "https://github.com/Infomaniak/desktop-kDrive/pull/2870/files",
+      "https://github.com/Infomaniak/desktop-kDrive/pull/2870#discussion_r123",
+      "[ma PR](https://github.com/Infomaniak/desktop-kDrive/pull/2870)",
+      "<https://github.com/Infomaniak/desktop-kDrive/pull/2870>",
+      "**Review:** https://github.com/infomaniak/DESKTOP-KDRIVE/pull/2870/commits/abc",
+    ])
+      expect(parseAnnouncement(message), message).toMatchObject({ repo: "infomaniak/desktop-kdrive", number: 2870 });
+    expect(parseAnnouncement("https://github.com/a/b.c-d_e/pull/1")).toMatchObject({ repo: "a/b.c-d_e", number: 1 });
+  });
+
+  it("cleans mentions of punctuation, duplicates and broadcasts", () => {
+    const parsed = parseAnnouncement(
+      "https://github.com/a/b/pull/1 (@jane.doe), @Rob.Dev: @rob.dev. @jane.doe! @all @channel @here @ x@y.z @-nope",
+    );
+    expect(parsed!.mentions).toEqual(["jane.doe", "rob.dev"]);
+  });
+
   it("ignores messages without a PR link", () => {
     expect(parseAnnouncement("see https://github.com/acme/widgets/issues/3 @jane")).toBeNull();
+    expect(parseAnnouncement("https://github.com/acme/widgets/pulls")).toBeNull();
+    expect(parseAnnouncement("https://gitlab.com/acme/widgets/pull/3")).toBeNull();
+    expect(parseAnnouncement("")).toBeNull();
   });
 });
 
@@ -40,6 +63,11 @@ describe("verdict", () => {
     expect(verdict([review("a", "approved", "1"), review("B", "changes_requested", "2")])).toBe("changes_requested");
     expect(verdict([review("b", "changes_requested", "1"), review("B", "approved", "2")])).toBe("approved");
     expect(verdict([review("a", "approved", "1"), review("a", "dismissed", "2")])).toBeNull();
+    expect(verdict([review("a", "changes_requested", "1"), review("a", "commented", "2")])).toBe("changes_requested");
+    expect(verdict([review("a", "dismissed", "1"), review("a", "approved", "2")])).toBe("approved");
+    expect(verdict([review("a", "approved", "1"), review("b", "commented", "2"), review("c", "approved", "3")])).toBe("approved");
+    // A dismissed change request no longer blocks the others' approvals.
+    expect(verdict([review("a", "changes_requested", "1"), review("b", "approved", "2"), review("a", "dismissed", "3")])).toBe("approved");
   });
 });
 
@@ -55,6 +83,11 @@ describe("turn", () => {
     expect(turn(activity({ authorActiveAt: "2026-12-05T00:00:00Z" }), announced)).toEqual({ wait: "review", on: "reviewers", since: announced });
   });
 
+  it("counts from when a draft became ready", () => {
+    expect(turn(activity({ readyAt: "2026-12-10T00:00:00Z" }), announced)).toMatchObject({ since: "2026-12-10T00:00:00Z" });
+    expect(turn(activity({ readyAt: "2026-11-10T00:00:00Z" }), announced)).toMatchObject({ since: announced });
+  });
+
   it("then on the author, to address comments or merge", () => {
     const reviews = [review("a", "changes_requested", "2026-12-02T00:00:00Z")];
     expect(turn(activity({ reviews, authorActiveAt: "2026-12-01T00:00:00Z" }), announced)).toEqual({
@@ -63,6 +96,22 @@ describe("turn", () => {
       since: "2026-12-02T00:00:00Z",
     });
     expect(turn(activity({ reviews: [review("a", "approved", "2026-12-02T00:00:00Z")] }), announced)).toMatchObject({ wait: "merge" });
+  });
+
+  it("keeps waiting on the author when their activity is not newer than the review", () => {
+    const at = "2026-12-02T00:00:00Z";
+    expect(turn(activity({ reviews: [review("a", "commented", at)], authorActiveAt: at }), announced)).toMatchObject({ on: "author", wait: "changes" });
+  });
+
+  it("asks the author to address comments when reviewers only commented, or one requested changes after an approval", () => {
+    expect(turn(activity({ reviews: [review("a", "commented", "2026-12-02T00:00:00Z")] }), announced)).toMatchObject({ wait: "changes" });
+    const reviews = [review("a", "approved", "2026-12-02T00:00:00Z"), review("b", "changes_requested", "2026-12-03T00:00:00Z")];
+    expect(turn(activity({ reviews }), announced)).toEqual({ wait: "changes", on: "author", since: "2026-12-03T00:00:00Z" });
+  });
+
+  it("waits on nobody once closed, draft or not", () => {
+    expect(turn(activity({ state: "closed", draft: true }), announced)).toBeNull();
+    expect(turn(activity({ state: "closed" }), announced)).toBeNull();
   });
 
   it("then on reviewers again once the author acted", () => {
@@ -81,6 +130,14 @@ describe("addBusinessDays", () => {
     expect(addBusinessDays("2026-12-10T09:00:00Z", 2, TZ).toISOString()).toBe("2026-12-14T09:00:00.000Z");
     expect(addBusinessDays("2026-12-12T09:00:00Z", 1, TZ).toISOString()).toBe("2026-12-14T09:00:00.000Z");
     expect(addBusinessDays("2026-12-14T09:00:00Z", 5, TZ).toISOString()).toBe("2026-12-21T09:00:00.000Z");
+    expect(addBusinessDays("2026-12-14T09:00:00Z", 10, TZ).toISOString()).toBe("2026-12-28T09:00:00.000Z");
+  });
+
+  it("decides what a weekend is in the configured timezone", () => {
+    // Friday 23:30 UTC is already Saturday in Zurich: Saturday and Sunday are skipped, the day
+    // landing on Monday 00:30 counts. In UTC it would only count on Monday 23:30.
+    expect(addBusinessDays("2026-12-11T23:30:00Z", 1, TZ).toISOString()).toBe("2026-12-13T23:30:00.000Z");
+    expect(addBusinessDays("2026-12-11T23:30:00Z", 1, "UTC").toISOString()).toBe("2026-12-14T23:30:00.000Z");
   });
 });
 
@@ -96,6 +153,8 @@ describe("desiredReactions", () => {
       "gh-git-merge",
     ]);
     expect(desiredReactions(activity({ state: "closed" }), github)).toEqual(["gh-git-pull-request-closed"]);
+    expect(desiredReactions(activity({ draft: true, reviews: [review("a", "commented", "1")] }), github)).toEqual([]);
+    expect(desiredReactions(activity({ draft: true, state: "closed" }), github)).toEqual(["gh-git-pull-request-closed"]);
   });
 
   it("uses standard emoji names without custom emojis", () => {
@@ -138,14 +197,18 @@ describe("PrFollowUp", () => {
 
   it("reminds reviewers of a PR nobody reviewed, then waits again", async () => {
     const post = chat.say(CHANNEL, "u-rob", `Review please ${LINK} @jane.doe @rob.dev`, MONDAY);
-    chat.say(CHANNEL, "u-rob", "a reply", MONDAY, { rootId: post.id });
-    chat.say(CHANNEL, "u-rob", "joined", MONDAY, { type: "system_join_channel" });
-    chat.say(CHANNEL, "bot", `bot ${LINK}`, MONDAY);
-    chat.say(CHANNEL, "u-rob", "no link here", MONDAY);
+    const ignored = [
+      chat.say(CHANNEL, "u-rob", `a reply ${LINK}`, MONDAY, { rootId: post.id }),
+      chat.say(CHANNEL, "u-rob", `joined ${LINK}`, MONDAY, { type: "system_join_channel" }),
+      chat.say(CHANNEL, "bot", `bot ${LINK}`, MONDAY),
+      chat.say(CHANNEL, "u-rob", "no link here", MONDAY),
+    ];
     setPr({ requestedReviewers: ["alice-dev", "stranger"] });
 
     await prs.sweep({ remind: true });
     expect(chat.replies(post.id)).toEqual([]);
+    expect(store.activePrPosts(CHANNEL).map((p) => p.postId)).toEqual([post.id]);
+    for (const p of ignored) expect(store.prPost(p.id)).toBeNull();
 
     now = days(2); // Wednesday: two business days later
     await prs.sweep({ remind: true });
@@ -203,6 +266,25 @@ describe("PrFollowUp", () => {
     now = days(10);
     await prs.sweep({ remind: true });
     expect(chat.replies(post.id)).toEqual([]);
+  });
+
+  it("stays silent while the PR is a draft, and counts from when it is ready", async () => {
+    const post = chat.say(CHANNEL, "u-rob", `${LINK} @jane.doe`, MONDAY);
+    setPr({ reviews: [review("alice-dev", "commented", "2026-12-14T10:00:00Z")] });
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual(["eyes"]);
+    setPr({ draft: true, reviews: [review("alice-dev", "commented", "2026-12-14T10:00:00Z")] });
+    now = days(10);
+    await prs.sweep({ remind: true });
+    expect(chat.reactionsOf(post.id)).toEqual([]);
+    expect(chat.replies(post.id)).toEqual([]);
+    setPr({ readyAt: days(10).toISOString() });
+    now = days(11);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual([]);
+    now = days(14); // two business days after a Thursday
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual(["🆙 @jane.doe cette PR attend une review"]);
   });
 
   it("swaps outdated reactions", async () => {
@@ -285,5 +367,284 @@ describe("PrFollowUp", () => {
     await prs.refresh(REPO, 7);
     expect(chat.reactionsOf("elsewhere")).toEqual([]);
     await new Notifier(config, store, chat, github).handleEvent("pull_request_review", payload("submitted"));
+  });
+});
+
+describe("PrFollowUp, edge cases", () => {
+  const CHANNEL = "acme/desktop-prs";
+  const PR = (n: number) => `https://github.com/${REPO}/pull/${n}`;
+  const FRIDAY = Date.parse("2026-12-11T09:00:00Z");
+  const MONDAY = Date.parse("2026-12-14T09:00:00Z");
+  const DAY = 86_400_000;
+  let chat: FakeChat;
+  let github: FakeGitHub;
+  let store: Store;
+  let now: Date;
+
+  const setup = (pullRequests: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    new PrFollowUp(
+      testConfig({ pullRequests: { channels: ["desktop-prs"], remindAfterDays: 2, ...pullRequests }, ...extra }),
+      store,
+      chat,
+      github,
+      { now: () => now },
+    );
+  const setPr = (n: number, extra: Partial<PrActivity> = {}) => github.activity.set(`${REPO}#${n}`, activity({ author: "rob-dev", ...extra }));
+  const at = (t: number) => new Date(t).toISOString();
+
+  beforeEach(() => {
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    chat = new FakeChat();
+    chat.users.set("u-rob", "rob.dev");
+    chat.users.set("u-jane", "Jane.Doe");
+    github = new FakeGitHub();
+    store = new Store(":memory:");
+    now = new Date(MONDAY);
+  });
+
+  it("only reads announcements within the lookback on its first scan", async () => {
+    const old = chat.say(CHANNEL, "u-rob", PR(1), MONDAY - 31 * DAY);
+    const recent = chat.say(CHANNEL, "u-rob", PR(2), MONDAY - 29 * DAY);
+    await setup().sweep({ remind: false });
+    expect(store.prPost(old.id)).toBeNull();
+    expect(store.prPost(recent.id)).not.toBeNull();
+  });
+
+  it("rereads the last post (kChat's since is inclusive) without reminding twice", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", `${PR(1)} @jane.doe`, MONDAY);
+    setPr(1);
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    await prs.sweep({ remind: true });
+    now = new Date(MONDAY + 3 * DAY);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toHaveLength(1);
+    expect(store.prPost(post.id)!.remindedAt).toBe(at(MONDAY + 2 * DAY));
+  });
+
+  it("reminds exactly when due, never a moment before", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1);
+    now = new Date(MONDAY + 2 * DAY - 1);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual([]);
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toHaveLength(1);
+  });
+
+  it("does not count the weekend", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), FRIDAY);
+    setPr(1);
+    now = new Date(MONDAY); // one business day later
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual([]);
+    now = new Date(MONDAY + DAY);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toHaveLength(1);
+  });
+
+  it("restarts the clock when the turn changes after a reminder", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-jane", `${PR(1)} @rob.dev`, MONDAY);
+    setPr(1, { author: "unknown" });
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true }); // Wednesday: reviewers pinged
+    setPr(1, { author: "unknown", reviews: [review("rob-dev", "changes_requested", at(MONDAY + 3 * DAY))] });
+    now = new Date(MONDAY + 4 * DAY);
+    await prs.sweep({ remind: true }); // Friday: the author has had one day only
+    expect(chat.replies(post.id)).toHaveLength(1);
+    now = new Date(MONDAY + 7 * DAY); // next Monday: two business days after Thursday's review
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual([
+      "🆙 @rob.dev cette PR attend une review",
+      "🆙 @jane.doe des commentaires de review attendent d'être traités",
+    ]);
+  });
+
+  it("never pings the author as a reviewer, and pings their own name rather than the announcer's", async () => {
+    const prs = setup();
+    // Jane announces Rob's PR and tags him so he follows the thread.
+    const post = chat.say(CHANNEL, "u-jane", `${PR(1)} @rob.dev @alice.dev`, MONDAY);
+    setPr(1);
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    setPr(1, { reviews: [review("alice-dev", "commented", at(MONDAY + 2 * DAY + 1000))] });
+    now = new Date(MONDAY + 4 * DAY + 2000);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual([
+      "🆙 @alice.dev cette PR attend une review",
+      "🆙 @rob.dev des commentaires de review attendent d'être traités",
+    ]);
+  });
+
+  it("pings each person once, whatever the case or the source", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-jane", `${PR(1)} @Alice.Dev @alice.dev`, MONDAY);
+    setPr(1, { requestedReviewers: ["Alice-Dev", "alice-dev"] });
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual(["🆙 @alice.dev cette PR attend une review"]);
+  });
+
+  it("asks again those who reviewed, once the author pushed", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1, { reviews: [review("alice-dev", "changes_requested", at(MONDAY))], authorActiveAt: at(MONDAY + 1000) });
+    now = new Date(MONDAY + 2 * DAY + 1000);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual(["🆙 @alice.dev de nouvelles modifications attendent une review"]);
+  });
+
+  it("writes reminders in the channel's language", async () => {
+    const prs = setup({ channels: [{ channel: "desktop-prs", locale: "en" }] });
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1, { reviews: [review("alice-dev", "approved", at(MONDAY))] });
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual(["🆙 @rob.dev this PR is approved and ready to merge"]);
+  });
+
+  it("follows every announcement of a PR, in every channel", async () => {
+    const prs = setup({ channels: ["desktop-prs", "other-prs"] });
+    const a = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    const b = chat.say(CHANNEL, "u-rob", `rappel ${PR(1)}`, MONDAY + 1000);
+    const c = chat.say("acme/other-prs", "u-rob", PR(1), MONDAY);
+    setPr(1, { reviews: [review("alice-dev", "approved", "1")] });
+    await prs.sweep({ remind: false });
+    for (const post of [a, b, c]) expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark"]);
+    setPr(1, { state: "merged", reviews: [review("alice-dev", "approved", "1")] });
+    await prs.refresh(REPO, 1);
+    for (const post of [a, b, c]) expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark", "purple_circle"]);
+  });
+
+  it("shows a PR closed after a change request as such", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1, { state: "closed", reviews: [review("alice-dev", "changes_requested", "1")] });
+    await prs.sweep({ remind: true });
+    expect(chat.reactionsOf(post.id)).toEqual(["pencil2", "red_circle"]);
+    expect(store.prPost(post.id)!.done).toBe(true);
+  });
+
+  it("remembers reactions put before a failure, and removes them later", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1, { state: "merged", reviews: [review("alice-dev", "approved", "1")] });
+    const add = chat.addReaction.bind(chat);
+    chat.addReaction = async (postId, emoji) => {
+      if (emoji === "purple_circle") throw new Error("kChat unavailable");
+      return add(postId, emoji);
+    };
+    await prs.sweep({ remind: false });
+    expect(store.prPost(post.id)).toMatchObject({ reactions: ["white_check_mark"], done: false });
+    chat.addReaction = add;
+    setPr(1, { state: "closed" });
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual(["red_circle"]);
+    expect(store.prPost(post.id)).toMatchObject({ reactions: ["red_circle"], done: true });
+  });
+
+  it("stops following an announcement deleted just before its reminder", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1);
+    await prs.sweep({ remind: false });
+    chat.deleted.add(post.id);
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    expect(store.prPost(post.id)).toBeNull();
+  });
+
+  it("keeps following other PRs when GitHub fails on one", async () => {
+    const prs = setup();
+    const a = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    const b = chat.say(CHANNEL, "u-rob", PR(2), MONDAY + 1000);
+    setPr(2, { reviews: [review("alice-dev", "approved", "1")] });
+    const get = github.pullRequestActivity.bind(github);
+    github.pullRequestActivity = async (repo, n) => {
+      if (n === 1) throw new Error("rate limited");
+      return get(repo, n);
+    };
+    await prs.sweep({ remind: false });
+    expect(store.prPost(a.id)!.done).toBe(false);
+    expect(chat.reactionsOf(b.id)).toEqual(["white_check_mark"]);
+  });
+
+  it("keeps going with other channels when one cannot be read", async () => {
+    const prs = setup({ channels: ["secret-prs", "desktop-prs"] });
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1, { reviews: [review("alice-dev", "approved", "1")] });
+    const resolve = chat.resolveChannel.bind(chat);
+    chat.resolveChannel = async (team, channel) => {
+      if (channel === "secret-prs") throw new Error("403 not a member");
+      return resolve(team, channel);
+    };
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark"]);
+    // A webhook refresh skips the unreadable channel too, without failing.
+    setPr(1, { state: "merged", reviews: [review("alice-dev", "approved", "1")] });
+    await prs.refresh(REPO, 1);
+    expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark", "purple_circle"]);
+  });
+
+  it("resumes each scan where the previous one stopped", async () => {
+    const prs = setup();
+    await prs.sweep({ remind: false });
+    expect(store.chatCursor(CHANNEL)).toBe(MONDAY - 30 * DAY);
+    chat.say(CHANNEL, "u-rob", PR(1), MONDAY - 5000, { updateAt: MONDAY - 1000 });
+    chat.say(CHANNEL, "u-rob", "deleted", MONDAY - 4000, { updateAt: MONDAY - 3000, deleteAt: MONDAY - 500 });
+    const seen: number[] = [];
+    const read = chat.channelPosts.bind(chat);
+    chat.channelPosts = async (id, since) => {
+      seen.push(since);
+      return read(id, since);
+    };
+    await prs.sweep({ remind: false });
+    await prs.sweep({ remind: false });
+    expect(seen).toEqual([MONDAY - 30 * DAY, MONDAY - 500]);
+  });
+
+  it("reads an announcement again when the scan failed on it", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    const username = chat.username.bind(chat);
+    chat.username = async () => {
+      throw new Error("kChat unavailable");
+    };
+    await prs.sweep({ remind: false });
+    expect(store.prPost(post.id)).toBeNull();
+    expect(store.chatCursor(CHANNEL)).toBeNull();
+    chat.username = username;
+    await prs.sweep({ remind: false });
+    expect(store.prPost(post.id)).not.toBeNull();
+  });
+
+  it("starts over when an announcement is edited to point to another PR", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1);
+    setPr(2);
+    now = new Date(MONDAY + 2 * DAY);
+    await prs.sweep({ remind: true });
+    Object.assign(chat.channelLog.find((p) => p.id === post.id)!, { message: PR(2), updateAt: now.getTime() });
+    await prs.sweep({ remind: true });
+    expect(store.prPost(post.id)).toMatchObject({ number: 2 });
+    expect(chat.replies(post.id)).toHaveLength(2);
+  });
+
+  it("never posts reminders on a webhook, even when one is due", async () => {
+    const prs = setup();
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+    setPr(1);
+    await prs.sweep({ remind: false });
+    now = new Date(MONDAY + 10 * DAY);
+    await prs.refresh(REPO, 1);
+    await prs.refresh(REPO, 999);
+    expect(chat.replies(post.id)).toEqual([]);
   });
 });

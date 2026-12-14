@@ -173,9 +173,9 @@ pullRequests:
 - **🆙**: when the PR has waited `remindAfterDays` business days (weekends skipped), the bot replies 🆙 in the announcement's thread, mentioning whoever it waits on, then again every `remindAfterDays` while nothing moves:
   - not reviewed yet: the people the announcement mentions, plus requested GitHub reviewers listed in `team`;
   - reviewed: the author (their `team` name, or whoever announced the PR), to address comments or merge once approved;
-  - the author pushed, answered or requested a review since: the reviewers again.
+  - the author pushed new commits, answered or requested a review since: the reviewers again. Rebases (force-pushes of rewritten commits, which keep their author date) and merges of the base branch do not count.
 
-  Drafts, merged and closed PRs get no reminder; merged and closed ones are no longer followed.
+  Drafts get neither reminders nor review reactions (those already put are removed): a PR announced as a draft starts waiting when it is marked ready for review. Merged and closed PRs are no longer followed.
 - Reactions are refreshed on the schedule and right away on `pull_request` webhooks, and on **Pull request reviews** webhooks if that event is ticked too. A restart only refreshes reactions: reminders wait for the schedule, so none is posted at night.
 
 The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR.
