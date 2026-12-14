@@ -13,6 +13,9 @@ const STATUS_ICON: Record<OpenStatus, keyof Icons> = {
 
 const statusIcon = (i: Icons, status: OpenStatus | null) => i[status ? STATUS_ICON[status] : "issueOpened"];
 
+/** Why a pull request is waiting, and on whom. */
+export type PrWait = "review" | "rereview" | "changes" | "merge";
+
 export const LOCALES = ["en", "fr"] as const;
 export type Locale = (typeof LOCALES)[number];
 
@@ -70,6 +73,8 @@ export interface Messages {
   prLinked: (pr: string, title: string, by: string) => string;
   prMerged: (pr: string, by: string) => string;
   prClosed: (pr: string, by: string) => string;
+  /** The 🆙 posted under a PR announcement that waits, with the people it waits on. */
+  prReminder: (wait: PrWait, mentions: string) => string;
 }
 
 const en = (i: Icons): Messages => ({
@@ -119,6 +124,15 @@ const en = (i: Icons): Messages => ({
   prLinked: (pr, title, by) => `${i.prLinked} Linked PR: ${pr} ${title} by ${by}`,
   prMerged: (pr, by) => `${i.prMerged} PR ${pr} merged by ${by}`,
   prClosed: (pr, by) => `${i.prClosed} PR ${pr} closed without merge by ${by}`,
+  prReminder: (wait, mentions) =>
+    `🆙 ${mentions ? `${mentions} ` : ""}${
+      {
+        review: "this PR is waiting for a review",
+        rereview: "new changes are waiting for a review",
+        changes: "review comments are waiting to be addressed",
+        merge: "this PR is approved and ready to merge",
+      }[wait]
+    }`,
 });
 
 const fr = (i: Icons): Messages => ({
@@ -168,6 +182,15 @@ const fr = (i: Icons): Messages => ({
   prLinked: (pr, title, by) => `${i.prLinked} PR liée : ${pr} ${title} par ${by}`,
   prMerged: (pr, by) => `${i.prMerged} PR ${pr} mergée par ${by}`,
   prClosed: (pr, by) => `${i.prClosed} PR ${pr} fermée sans merge par ${by}`,
+  prReminder: (wait, mentions) =>
+    `🆙 ${mentions ? `${mentions} ` : ""}${
+      {
+        review: "cette PR attend une review",
+        rereview: "de nouvelles modifications attendent une review",
+        changes: "des commentaires de review attendent d'être traités",
+        merge: "cette PR est approuvée, elle peut être mergée",
+      }[wait]
+    }`,
 });
 
 const DICTIONARIES: Record<Locale, (icons: Icons) => Messages> = { en, fr };

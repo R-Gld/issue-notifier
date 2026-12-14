@@ -5,6 +5,7 @@ import type { Locale } from "./i18n.ts";
 import type { Icons } from "./icons.ts";
 import { PostMissingError, type Chat } from "./kchat.ts";
 import { log } from "./log.ts";
+import type { PrFollowUp } from "./prs.ts";
 import { extractIssueRefs } from "./refs.ts";
 import { Renderer } from "./render.ts";
 import type { Store } from "./store.ts";
@@ -107,6 +108,8 @@ export class Notifier {
       icons?: Icons;
       /** Pause between replayed history posts, to stay clear of kChat rate limits. */
       historyDelayMs?: number;
+      /** Follow-up of announced pull requests, refreshed by their webhooks. */
+      prs?: PrFollowUp;
     } = {},
   ) {}
 
@@ -186,7 +189,10 @@ export class Notifier {
       case "issue_comment":
         return this.onIssueComment(repo, payload as IssueCommentPayload);
       case "pull_request":
-        return this.onPullRequest(repo, payload as PullRequestPayload);
+        await this.onPullRequest(repo, payload as PullRequestPayload);
+        return this.opts.prs?.refresh(repo.repo, (payload as PullRequestPayload).pull_request.number);
+      case "pull_request_review":
+        return this.opts.prs?.refresh(repo.repo, (payload as PullRequestPayload).pull_request.number);
       default:
         log.debug("ignored event", { event });
     }

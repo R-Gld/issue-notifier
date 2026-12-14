@@ -106,4 +106,19 @@ describe("store", () => {
     store.forgetDelivery("a");
     expect(store.markDelivery("a")).toBe(true);
   });
+
+  it("keeps an announcement's follow-up across edits, and starts over when it points to another PR", () => {
+    const store = new Store(":memory:");
+    const base = { postId: "p1", channelId: "c1", repo: "Acme/Widgets", number: 1, poster: "rob", mentions: ["jane"], announcedAt: "2026-12-01" };
+    store.upsertPrPost(base);
+    store.updatePrPost("p1", { reactions: ["eyes"], remindedAt: "2026-12-05", done: true });
+    store.upsertPrPost({ ...base, mentions: [] });
+    expect(store.prPost("p1")).toMatchObject({ repo: "acme/widgets", mentions: [], reactions: ["eyes"], remindedAt: "2026-12-05", done: true });
+    store.upsertPrPost({ ...base, number: 2 });
+    expect(store.prPost("p1")).toMatchObject({ number: 2, reactions: ["eyes"], remindedAt: null, done: false });
+    store.renameRepo("acme/widgets", "acme/gizmos");
+    expect(store.prPostsOf("Acme/Gizmos", 2).map((p) => p.postId)).toEqual(["p1"]);
+    store.updatePrPost("missing", { done: true });
+    expect(store.prPost("missing")).toBeNull();
+  });
 });
