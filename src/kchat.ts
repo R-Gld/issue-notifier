@@ -41,6 +41,8 @@ export interface Chat {
   addReaction(postId: string, emoji: string): Promise<void>;
   /** Removes one of the bot's reactions; one already gone is not an error. */
   removeReaction(postId: string, emoji: string): Promise<void>;
+  /** The direct message channel between the bot and a user, created if needed. */
+  directChannel(userId: string): Promise<string>;
 }
 
 interface MmPost {
@@ -172,6 +174,10 @@ export class KChat implements Chat {
       if (err instanceof HttpError && err.status === 404) throw new PostMissingError(postId);
       throw err;
     }
+  }
+
+  async directChannel(userId: string): Promise<string> {
+    return (await this.request<{ id: string }>("POST", "/channels/direct", [await this.me(), userId])).id;
   }
 
   async removeReaction(postId: string, emoji: string): Promise<void> {

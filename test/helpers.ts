@@ -125,6 +125,10 @@ export class FakeChat implements Chat {
     this.reactions.get(postId)!.add(emoji);
   }
 
+  async directChannel(userId: string): Promise<string> {
+    return `dm/${userId}`;
+  }
+
   async removeReaction(postId: string, emoji: string): Promise<void> {
     this.reactions.get(postId)?.delete(emoji);
   }

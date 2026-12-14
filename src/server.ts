@@ -1,7 +1,9 @@
 import { verify } from "@octokit/webhooks-methods";
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { log } from "./log.ts";
 import type { Notifier, WebhookRepository } from "./notifier.ts";
+import type { PrFollowUp } from "./prs.ts";
 import type { Store } from "./store.ts";
 
 const MAX_BODY = 5 * 1024 * 1024;
@@ -22,13 +24,44 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-/** Serves `/health`, and `/webhook` when a secret is set: without one, nothing could be verified. */
-export function createApp(deps: { secret?: string; notifier: Notifier; store: Store }): Server {
+const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/**
+ * Serves `/health`, `/webhook` when a secret is set (without one, nothing could be verified), and
+ * `/kchat/command` when a slash command token is set: the PR status command.
+ */
+export function createApp(deps: {
+  secret?: string;
+  notifier: Notifier;
+  store: Store;
+  command?: { token: string; prs: PrFollowUp };
+}): Server {
   return createServer(async (req, res) => {
     const send = (status: number, body: string) => res.writeHead(status, { "Content-Type": "text/plain" }).end(body);
     const path = (req.url ?? "/").split("?")[0];
 
     if (req.method === "GET" && path === "/health") return send(200, "ok");
+    if (req.method === "POST" && path === "/kchat/command" && deps.command) {
+      let form: URLSearchParams;
+      try {
+        form = new URLSearchParams(await readBody(req));
+      } catch {
+        return send(413, "payload too large");
+      }
+      if (!sameToken(form.get("token") ?? "", deps.command.token)) {
+        log.warn("invalid slash command token", { ip: req.headers["x-forwarded-for"] ?? req.socket.remoteAddress });
+        return send(401, "invalid token");
+      }
+      const userId = form.get("user_id");
+      const userName = form.get("user_name");
+      if (!userId || !userName) return send(400, "missing user");
+      log.info("pull request status asked", { user: userName });
+      // kChat waits 3 seconds at most: the status, which asks GitHub, follows as a direct message.
+      void deps.command.prs.sendStatus(userId, userName);
+      return res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ response_type: "ephemeral", text: deps.command.prs.statusSent() }));
+    }
     if (req.method !== "POST" || path !== "/webhook" || !deps.secret) return send(404, "not found");
 
     // Cheap rejection before reading up to 5 MB of an unsigned body.

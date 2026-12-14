@@ -19,6 +19,9 @@ function renderAll(m: Messages): string[] {
   }
   out.push(m.transferred(null, "B"));
   for (const wait of ["review", "rereview", "changes", "merge"] as const) out.push(m.prReminder(wait, "@b"), m.prReminder(wait, ""));
+  const s = m.prStatus;
+  out.push(s.title, s.toReview(2), s.mine(1), s.nothingToReview, s.noneOfYours, s.allClear, s.sent, s.failed, ...Object.values(s.state));
+  for (const d of [0, 1, 3]) out.push(s.waiting(d));
   return out;
 }
 

@@ -112,7 +112,7 @@ The repository's `compose.yml` is the same as above, plus `build: .`.
    a2enmod ssl proxy proxy_http headers
    a2ensite gh-issues && apachectl configtest && systemctl reload apache2
    ```
-   Only `/webhook` and `/health` need to be exposed.
+   Only `/webhook`, `/health` and, for the [PR status command](#pr-status-command), `/kchat/command` need to be exposed.
 6. **GitHub webhook**: one per repository (Settings → Webhooks → Add webhook), or a single organization webhook (organization Settings → Webhooks). All of them use the same URL and secret.
    - Payload URL: `https://<your-host>/webhook`
    - Content type: `application/json`
@@ -178,6 +178,21 @@ pullRequests:
 
   Drafts get neither reminders nor review reactions (those already put are removed): a PR announced as a draft starts waiting when it is marked ready for review. Merged and closed PRs are no longer followed.
 - Reactions and thread replies are refreshed on the schedule and right away on `pull_request` webhooks (merge, closing, pushes…). A review only reaches the bot through the **Pull request reviews** webhook event: tick it, or approvals wait for the next scheduled run (office hours only). A restart only refreshes reactions: reminders wait for the schedule, so none is posted at night.
+
+#### PR status command
+
+A slash command, for instance `/desktop-pr-status`, sends whoever types it a direct message listing the followed PRs (announced in the `pullRequests` channels, still open):
+
+- **To review**: those waiting on them as a reviewer (asked in the announcement, or requested on GitHub and listed in `team`), with how long they have waited;
+- **Yours**: their own (by `team`, or as the announcer), with where each stands: waiting for a review, comments to address, approved and ready to merge, draft.
+
+The longest waiting come first; with nothing to show, the message says so. The command answers right away, only to them, that the status is in their direct messages: it asks GitHub about each PR, which may take longer than kChat waits for an answer.
+
+To set it up:
+
+1. In kChat, **Integrations → Slash commands → Add**: trigger word `desktop-pr-status`, request URL `https://<your-host>/kchat/command`, method **POST**, autocomplete on if you like. Copy the token it shows.
+2. Put the token in `.env` as `KCHAT_COMMAND_TOKEN`, and restart.
+3. Expose `/kchat/command` in the reverse proxy (see `deploy/apache-vhost.conf`).
 
 The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR.
 

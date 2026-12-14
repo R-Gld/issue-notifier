@@ -40,7 +40,9 @@ const server = createApp({
   secret: config.github.webhookSecret,
   notifier,
   store,
+  command: prs && config.kchat.commandToken ? { token: config.kchat.commandToken, prs } : undefined,
 });
+if (config.kchat.commandToken && !prs) log.warn("KCHAT_COMMAND_TOKEN is set but no pullRequests channel is configured: the PR status command is off");
 server.listen(config.port, config.host, () => log.info("listening", { host: config.host, port: config.port }));
 if (!config.github.webhookSecret) log.info("webhooks off (no GITHUB_WEBHOOK_SECRET): the reconcile alone reports activity", { cron: config.reconcile.cron });
 

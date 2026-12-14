@@ -12,6 +12,9 @@ export type ReviewState = "approved" | "changes_requested" | "commented" | "dism
 
 /** What the follow-up of an announced pull request needs to know about it. */
 export interface PrActivity {
+  title: string;
+  /** Link to the PR on GitHub, with the repository's own casing. */
+  url: string;
   state: PrState;
   draft: boolean;
   /** GitHub login of the author. */
@@ -241,7 +244,7 @@ export class GitHub implements GitHubApi {
   }
 
   async pullRequestActivity(repo: string, number: number): Promise<PrActivity | null> {
-    let pr: { state: string; merged_at: string | null; draft?: boolean; user: GhActor; requested_reviewers?: GhActor[] };
+    let pr: { title: string; html_url: string; state: string; merged_at: string | null; draft?: boolean; user: GhActor; requested_reviewers?: GhActor[] };
     try {
       pr = await this.get(`/repos/${repo}/pulls/${number}`);
     } catch (err) {
@@ -293,6 +296,8 @@ export class GitHub implements GitHubApi {
     }
     const state: PrState = pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open";
     return {
+      title: pr.title,
+      url: pr.html_url,
       state,
       draft: !!pr.draft,
       author: pr.user.login,
