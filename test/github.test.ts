@@ -303,6 +303,7 @@ describe("GitHub polling helpers", () => {
         ],
         authorActiveAt: "2026-12-03T09:00:00Z",
         readyAt: "2026-12-01T07:00:00Z",
+        closed: null,
       });
     });
 
@@ -329,6 +330,31 @@ describe("GitHub polling helpers", () => {
       expect(await active(13)).toBe("2026-12-03T00:00:00Z");
       expect(await active(14)).toBeNull();
       expect(await gh.pullRequestActivity(REPO, 15)).toMatchObject({ authorActiveAt: null, readyAt: null });
+    });
+
+    it("tells who merged or closed the PR, and when", async () => {
+      const end = (event: string, login: string, at: string) => ({ event, actor: actor(login), created_at: at });
+      const timelines: Record<string, object[]> = {
+        "21": [end("merged", "ClementKunz", "2026-12-14T07:51:26Z"), end("closed", "ClementKunz", "2026-12-14T07:51:26Z")],
+        "22": [end("closed", "rob-dev", "2026-12-01T00:00:00Z"), end("reopened", "rob-dev", "2026-12-02T00:00:00Z"), end("closed", "alice-dev", "2026-12-03T00:00:00Z")],
+        "23": [end("closed", "rob-dev", "2026-12-01T00:00:00Z"), end("reopened", "rob-dev", "2026-12-02T00:00:00Z")],
+        "24": [{ event: "closed", actor: null, created_at: "2026-12-01T00:00:00Z" }],
+      };
+      const states: Record<string, Record<string, unknown>> = {
+        "21": { state: "closed", merged_at: "2026-12-14T07:51:26Z" },
+        "22": { state: "closed" },
+        "23": { state: "open" },
+        "24": { state: "closed" },
+      };
+      mockFetch(
+        on("GET", /\/pulls\/(\d+)$/, (c) => ({ body: pr(states[/pulls\/(\d+)/.exec(c.url)![1]!]) })),
+        on("GET", /\/issues\/(\d+)\/timeline/, (c) => ({ body: timelines[/issues\/(\d+)/.exec(c.url)![1]!] })),
+      );
+      const closed = async (n: number) => (await gh.pullRequestActivity(REPO, n))!.closed;
+      expect(await closed(21)).toEqual({ by: "ClementKunz", at: "2026-12-14T07:51:26Z" });
+      expect(await closed(22)).toEqual({ by: "alice-dev", at: "2026-12-03T00:00:00Z" });
+      expect(await closed(23)).toBeNull();
+      expect(await closed(24)).toBeNull();
     });
 
     it("tells merged, closed and draft pull requests, and missing ones", async () => {

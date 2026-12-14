@@ -16,6 +16,7 @@ const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
   reviews: [],
   authorActiveAt: null,
   readyAt: null,
+  closed: null,
   ...extra,
 });
 
@@ -146,7 +147,7 @@ describe("desiredReactions", () => {
 
   it("shows the review verdict, then the outcome", () => {
     expect(desiredReactions(activity(), github)).toEqual([]);
-    expect(desiredReactions(activity({ reviews: [review("a", "commented", "1")] }), github)).toEqual(["gh-pr-reviewed"]);
+    expect(desiredReactions(activity({ reviews: [review("a", "commented", "1")] }), github)).toEqual(["reviewed"]);
     expect(desiredReactions(activity({ reviews: [review("a", "changes_requested", "1")] }), github)).toEqual(["gh-pr-changes-requested"]);
     expect(desiredReactions(activity({ state: "merged", reviews: [review("a", "approved", "1")] }), github)).toEqual([
       "gh-pr-approved",
@@ -265,7 +266,8 @@ describe("PrFollowUp", () => {
     expect(store.prPost(post.id)!.done).toBe(true);
     now = days(10);
     await prs.sweep({ remind: true });
-    expect(chat.replies(post.id)).toEqual([]);
+    // Only the approval, given after the announcement: no reminder.
+    expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **alice-dev**"]);
   });
 
   it("stays silent while the PR is a draft, and counts from when it is ready", async () => {
@@ -363,7 +365,7 @@ describe("PrFollowUp", () => {
     await notifier.handleEvent("pull_request", payload("closed"));
     expect(chat.reactionsOf(post.id)).toEqual(["red_circle"]);
     // An announcement in a channel no longer configured is left alone.
-    store.upsertPrPost({ postId: "elsewhere", channelId: "acme/old", repo: REPO, number: 7, poster: "x", mentions: [], announcedAt: "1" });
+    store.upsertPrPost({ postId: "elsewhere", channelId: "acme/old", repo: REPO, number: 7, poster: "x", mentions: [], announcedAt: "1", eventsAt: "1" });
     await prs.refresh(REPO, 7);
     expect(chat.reactionsOf("elsewhere")).toEqual([]);
     await new Notifier(config, store, chat, github).handleEvent("pull_request_review", payload("submitted"));
@@ -646,5 +648,200 @@ describe("PrFollowUp, edge cases", () => {
     await prs.refresh(REPO, 1);
     await prs.refresh(REPO, 999);
     expect(chat.replies(post.id)).toEqual([]);
+  });
+
+  describe("custom emojis gone since startup", () => {
+    const octicons = Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([k, v]) => [k, `:${v}:`])) as unknown as Icons;
+    const image = () => new Uint8Array([1, 2, 3]);
+    let post: ReturnType<FakeChat["say"]>;
+    let reactions: Array<[string, string]>;
+    let attempts: number;
+
+    beforeEach(() => {
+      post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { reviews: [review("alice-dev", "commented", "1")] });
+      reactions = [];
+      attempts = 0;
+      // Like kChat: reacting with an unknown custom emoji fails.
+      chat.addReaction = async (postId, emoji) => {
+        attempts++;
+        if (!chat.emojis.has(emoji)) throw new Error(`400 unknown emoji ${emoji}`);
+        reactions.push([postId, emoji]);
+      };
+    });
+
+    const prs = () => new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, github, { icons: octicons, now: () => now, image });
+
+    it("creates the emoji again, then reacts", async () => {
+      await prs().sweep({ remind: false });
+      expect(chat.emojis.has("reviewed")).toBe(true);
+      expect(reactions).toEqual([[post.id, "reviewed"]]);
+      expect(attempts).toBe(2);
+      expect(store.prPost(post.id)!.reactions).toEqual(["reviewed"]);
+    });
+
+    it("gives up for this run when the emoji cannot be created", async () => {
+      chat.denyEmojis = true;
+      await prs().sweep({ remind: false });
+      expect(reactions).toEqual([]);
+      expect(attempts).toBe(1);
+      expect(store.prPost(post.id)!.reactions).toEqual([]);
+    });
+
+    it("does not create anything when the emoji exists: the failure is elsewhere", async () => {
+      chat.emojis.add("reviewed");
+      const create = vi.spyOn(chat, "createEmoji");
+      chat.addReaction = async () => {
+        attempts++;
+        throw new Error("403 not a member");
+      };
+      await prs().sweep({ remind: false });
+      expect(create).not.toHaveBeenCalled();
+      expect(attempts).toBe(1);
+      // Nor when kChat cannot tell whether it exists.
+      chat.emojiExists = async () => {
+        throw new Error("kChat unavailable");
+      };
+      await prs().sweep({ remind: false });
+      expect(create).not.toHaveBeenCalled();
+      expect(attempts).toBe(2);
+    });
+
+    it("never tries to create a standard emoji", async () => {
+      const exists = vi.spyOn(chat, "emojiExists");
+      await new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, github0(), { now: () => now }).sweep({ remind: false });
+      expect(exists).not.toHaveBeenCalled();
+      expect(attempts).toBe(1);
+    });
+
+    const github0 = () => {
+      const gh = new FakeGitHub();
+      gh.activity.set(`${REPO}#1`, activity({ reviews: [review("alice-dev", "commented", "1")] }));
+      return gh;
+    };
+  });
+
+  describe("thread events", () => {
+    const approved = (user: string, t: number) => review(user, "approved", at(t));
+    let prs: PrFollowUp;
+
+    beforeEach(async () => {
+      prs = setup();
+      await prs.sweep({ remind: false }); // first scan done: what follows is news
+    });
+
+    it("posts each approval once, then the merge, without mentioning anyone", async () => {
+      const post = chat.say(CHANNEL, "u-rob", `${PR(1)} @alice.dev`, MONDAY);
+      setPr(1, { reviews: [approved("alice-dev", MONDAY + 1000)] });
+      await prs.sweep({ remind: false });
+      await prs.refresh(REPO, 1); // the webhook of the same review
+      await prs.sweep({ remind: false });
+      setPr(1, {
+        state: "merged",
+        reviews: [approved("alice-dev", MONDAY + 1000), review("ClementKunz", "commented", at(MONDAY + 2000)), approved("ClementKunz", MONDAY + 3000)],
+        closed: { by: "rob-dev", at: at(MONDAY + 4000) },
+      });
+      await prs.refresh(REPO, 1);
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **alice-dev**", "✅ Approuvée par **ClementKunz**", "🟣 Mergée par **rob-dev**"]);
+    });
+
+    it("reports a PR closed without merge, and nothing for comments or change requests", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, {
+        state: "closed",
+        reviews: [review("alice-dev", "changes_requested", at(MONDAY + 1000)), review("bob", "commented", at(MONDAY + 2000))],
+        closed: { by: "rob-dev", at: at(MONDAY + 3000) },
+      });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["🔴 Fermée sans merge par **rob-dev**"]);
+    });
+
+    it("posts events in the order they happened", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { state: "closed", reviews: [approved("alice-dev", MONDAY + 3000)], closed: { by: "rob-dev", at: at(MONDAY + 2000) } });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["🔴 Fermée sans merge par **rob-dev**", "✅ Approuvée par **alice-dev**"]);
+    });
+
+    it("skips what happened before the announcement", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { reviews: [approved("alice-dev", MONDAY - 1000), approved("bob", MONDAY)] });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual([]);
+    });
+
+    it("posts nothing of the past for announcements found by the first scan", async () => {
+      const fresh = new Store(":memory:");
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY - 5 * DAY);
+      setPr(1, { state: "merged", reviews: [approved("alice-dev", MONDAY - 4 * DAY)], closed: { by: "rob-dev", at: at(MONDAY - DAY) } });
+      await new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), fresh, chat, github, { now: () => now }).sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual([]);
+      expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark", "purple_circle"]);
+    });
+
+    it("starts from their next sync for announcements recorded before thread events existed", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { reviews: [approved("alice-dev", MONDAY + 1000)] });
+      await prs.sweep({ remind: false });
+      store.updatePrPost(post.id, { eventsAt: null });
+      chat.posts = chat.posts.filter((p) => p.rootId !== post.id);
+      now = new Date(MONDAY + 2000);
+      setPr(1, { reviews: [approved("alice-dev", MONDAY + 1000)] });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual([]);
+      expect(store.prPost(post.id)!.eventsAt).toBe(at(MONDAY + 2000));
+      setPr(1, { reviews: [approved("alice-dev", MONDAY + 1000), approved("bob", MONDAY + 3000)] });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **bob**"]);
+    });
+
+    it("starts over from now when the announcement is edited to point to another PR", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1);
+      setPr(2, { reviews: [approved("alice-dev", MONDAY + 1000)] });
+      await prs.sweep({ remind: false });
+      now = new Date(MONDAY + 5000);
+      Object.assign(chat.channelLog.find((p) => p.id === post.id)!, { message: PR(2), updateAt: MONDAY + 5000 });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual([]);
+      // A plain edit of the same PR keeps its progress.
+      Object.assign(chat.channelLog.find((p) => p.id === post.id)!, { message: `${PR(2)} !`, updateAt: MONDAY + 6000 });
+      setPr(2, { reviews: [approved("alice-dev", MONDAY + 1000), approved("bob", MONDAY + 7000)] });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **bob**"]);
+    });
+
+    it("never posts an event twice after a failure midway", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { reviews: [approved("alice-dev", MONDAY + 1000), approved("bob", MONDAY + 2000)] });
+      const create = chat.createPost.bind(chat);
+      let calls = 0;
+      chat.createPost = async (...args) => {
+        if (calls++ === 1) throw new Error("kChat unavailable");
+        return create(...args);
+      };
+      await prs.sweep({ remind: false });
+      chat.createPost = create;
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **alice-dev**", "✅ Approuvée par **bob**"]);
+    });
+
+    it("writes in the channel's language, with the GitHub icons", async () => {
+      const octicons = Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([k, v]) => [k, `:${v}:`])) as unknown as Icons;
+      const en = new PrFollowUp(testConfig({ pullRequests: { channels: [{ channel: "desktop-prs", locale: "en" }] } }), store, chat, github, {
+        icons: octicons,
+        now: () => now,
+      });
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      chat.emojis = new Set(Object.values(GITHUB_EMOJIS));
+      setPr(1, { state: "closed", reviews: [approved("alice-dev", MONDAY + 1000)], closed: { by: "rob-dev", at: at(MONDAY + 2000) } });
+      await en.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual([":gh-pr-approved: Approved by **alice-dev**", ":gh-git-pull-request-closed: Closed without merge by **rob-dev**"]);
+      setPr(1, { state: "merged", closed: { by: "rob-dev", at: at(MONDAY + 3000) } });
+      store.updatePrPost(post.id, { done: false });
+      await en.sweep({ remind: false });
+      expect(chat.replies(post.id).at(-1)).toBe(":gh-git-merge: Merged by **rob-dev**");
+    });
   });
 });

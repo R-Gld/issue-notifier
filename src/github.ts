@@ -24,6 +24,8 @@ export interface PrActivity {
   authorActiveAt: string | null;
   /** When the PR last left draft; null if it never was one. */
   readyAt: string | null;
+  /** Who merged or closed the PR, and when; null while it is open (or unknown). */
+  closed: { by: string; at: string } | null;
 }
 
 export interface GitHubApi {
@@ -250,6 +252,8 @@ export class GitHub implements GitHubApi {
     const reviews: PrActivity["reviews"] = [];
     let authorActiveAt: string | null = null;
     let readyAt: string | null = null;
+    let merged: { by: string; at: string } | null = null;
+    let closed: { by: string; at: string } | null = null;
     const authorActive = (at: string | undefined) => {
       if (at && (!authorActiveAt || at > authorActiveAt)) authorActiveAt = at;
     };
@@ -271,6 +275,14 @@ export class GitHub implements GitHubApi {
         case "review_requested":
           if (byAuthor) authorActive(e.created_at);
           break;
+        case "merged":
+        case "closed":
+          if (who && e.created_at) {
+            const end = { by: who.login, at: e.created_at };
+            if (e.event === "merged") merged = end;
+            else closed = end;
+          }
+          break;
         case "reviewed":
           // The author's replies to review threads come as reviews of their own PR.
           if (byAuthor) authorActive(e.submitted_at);
@@ -279,14 +291,17 @@ export class GitHub implements GitHubApi {
           break;
       }
     }
+    const state: PrState = pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open";
     return {
-      state: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open",
+      state,
       draft: !!pr.draft,
       author: pr.user.login,
       requestedReviewers: (pr.requested_reviewers ?? []).filter((u) => !isBot(u)).map((u) => u.login),
       reviews: reviews.sort((a, b) => a.at.localeCompare(b.at)),
       authorActiveAt,
       readyAt,
+      // A reopened PR's earlier closing no longer counts; once closed again, a later event replaces it.
+      closed: state === "merged" ? merged : state === "closed" ? closed : null,
     };
   }
 

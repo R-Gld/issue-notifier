@@ -73,6 +73,10 @@ export interface Messages {
   prLinked: (pr: string, title: string, by: string) => string;
   prMerged: (pr: string, by: string) => string;
   prClosed: (pr: string, by: string) => string;
+  /** Thread replies under a PR announcement, `by` being a rendered GitHub user. */
+  prApprovedBy: (by: string) => string;
+  prMergedBy: (by: string) => string;
+  prClosedBy: (by: string) => string;
   /** The 🆙 posted under a PR announcement that waits, with the people it waits on. */
   prReminder: (wait: PrWait, mentions: string) => string;
 }
@@ -124,6 +128,9 @@ const en = (i: Icons): Messages => ({
   prLinked: (pr, title, by) => `${i.prLinked} Linked PR: ${pr} ${title} by ${by}`,
   prMerged: (pr, by) => `${i.prMerged} PR ${pr} merged by ${by}`,
   prClosed: (pr, by) => `${i.prClosed} PR ${pr} closed without merge by ${by}`,
+  prApprovedBy: (by) => `${i.reviewApproved} Approved by ${by}`,
+  prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
+  prClosedBy: (by) => `${i.prClosed} Closed without merge by ${by}`,
   prReminder: (wait, mentions) =>
     `🆙 ${mentions ? `${mentions} ` : ""}${
       {
@@ -182,6 +189,9 @@ const fr = (i: Icons): Messages => ({
   prLinked: (pr, title, by) => `${i.prLinked} PR liée : ${pr} ${title} par ${by}`,
   prMerged: (pr, by) => `${i.prMerged} PR ${pr} mergée par ${by}`,
   prClosed: (pr, by) => `${i.prClosed} PR ${pr} fermée sans merge par ${by}`,
+  prApprovedBy: (by) => `${i.reviewApproved} Approuvée par ${by}`,
+  prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,
+  prClosedBy: (by) => `${i.prClosed} Fermée sans merge par ${by}`,
   prReminder: (wait, mentions) =>
     `🆙 ${mentions ? `${mentions} ` : ""}${
       {

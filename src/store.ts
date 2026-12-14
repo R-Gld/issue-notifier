@@ -40,6 +40,11 @@ export interface PrPostRow {
   remindedAt: string | null;
   /** The PR was merged or closed: nothing more to follow. */
   done: boolean;
+  /**
+   * Thread events (approvals, merge…) up to this time are already posted or predate the
+   * follow-up; null until the first sync of an announcement recorded before they existed.
+   */
+  eventsAt: string | null;
 }
 
 interface PrPostRecord extends Omit<PrPostRow, "mentions" | "reactions" | "done"> {
@@ -49,7 +54,7 @@ interface PrPostRecord extends Omit<PrPostRow, "mentions" | "reactions" | "done"
 }
 
 const PR_POST_SELECT = `SELECT post_id AS postId, channel_id AS channelId, repo, number, poster, mentions,
-  announced_at AS announcedAt, reactions, reminded_at AS remindedAt, done FROM pr_posts`;
+  announced_at AS announcedAt, reactions, reminded_at AS remindedAt, done, events_at AS eventsAt FROM pr_posts`;
 
 const toPrPost = (r: PrPostRecord): PrPostRow => ({
   ...r,
@@ -74,6 +79,9 @@ export class Store {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.migrate(legacyRepo);
+    // pr_posts from 1.5.0–1.5.2 predate thread events: they start from their next sync.
+    if (this.columns("pr_posts").length && !this.columns("pr_posts").includes("events_at"))
+      this.db.exec(`ALTER TABLE pr_posts ADD COLUMN events_at TEXT`);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS threads (
         repo TEXT NOT NULL,
@@ -121,7 +129,8 @@ export class Store {
         announced_at TEXT NOT NULL,
         reactions TEXT NOT NULL DEFAULT '[]',
         reminded_at TEXT,
-        done INTEGER NOT NULL DEFAULT 0
+        done INTEGER NOT NULL DEFAULT 0,
+        events_at TEXT
       );
       CREATE INDEX IF NOT EXISTS pr_posts_by_pr ON pr_posts (repo, number);
       CREATE TABLE IF NOT EXISTS chat_cursors (
@@ -308,17 +317,18 @@ export class Store {
 
   /**
    * Records an announcement, or updates it after an edit. Pointing it to another PR starts its
-   * follow-up over; the reactions already put are kept, to be corrected by the next sync.
+   * follow-up over, its thread events from `eventsAt`; the reactions already put are kept, to be
+   * corrected by the next sync.
    */
   upsertPrPost(p: Omit<PrPostRow, "reactions" | "remindedAt" | "done">): void {
     const prev = this.prPost(p.postId);
     const samePr = prev && prev.repo === key(p.repo) && prev.number === p.number;
     this.db
       .prepare(
-        `INSERT INTO pr_posts (post_id, channel_id, repo, number, poster, mentions, announced_at, reactions, reminded_at, done)
-         VALUES (@postId, @channelId, @repo, @number, @poster, @mentions, @announcedAt, @reactions, @remindedAt, @done)
+        `INSERT INTO pr_posts (post_id, channel_id, repo, number, poster, mentions, announced_at, reactions, reminded_at, done, events_at)
+         VALUES (@postId, @channelId, @repo, @number, @poster, @mentions, @announcedAt, @reactions, @remindedAt, @done, @eventsAt)
          ON CONFLICT (post_id) DO UPDATE SET repo = excluded.repo, number = excluded.number, poster = excluded.poster,
-           mentions = excluded.mentions, reminded_at = excluded.reminded_at, done = excluded.done`,
+           mentions = excluded.mentions, reminded_at = excluded.reminded_at, done = excluded.done, events_at = excluded.events_at`,
       )
       .run({
         ...p,
@@ -327,6 +337,7 @@ export class Store {
         reactions: JSON.stringify(prev?.reactions ?? []),
         remindedAt: samePr ? prev.remindedAt : null,
         done: samePr && prev.done ? 1 : 0,
+        eventsAt: samePr ? prev.eventsAt : p.eventsAt,
       });
   }
 
@@ -349,13 +360,13 @@ export class Store {
     ).map(toPrPost);
   }
 
-  updatePrPost(postId: string, changes: Partial<Pick<PrPostRow, "reactions" | "remindedAt" | "done">>): void {
+  updatePrPost(postId: string, changes: Partial<Pick<PrPostRow, "reactions" | "remindedAt" | "done" | "eventsAt">>): void {
     const prev = this.prPost(postId);
     if (!prev) return;
     const next = { ...prev, ...changes };
     this.db
-      .prepare(`UPDATE pr_posts SET reactions = ?, reminded_at = ?, done = ? WHERE post_id = ?`)
-      .run(JSON.stringify(next.reactions), next.remindedAt, next.done ? 1 : 0, postId);
+      .prepare(`UPDATE pr_posts SET reactions = ?, reminded_at = ?, done = ?, events_at = ? WHERE post_id = ?`)
+      .run(JSON.stringify(next.reactions), next.remindedAt, next.done ? 1 : 0, next.eventsAt, postId);
   }
 
   deletePrPost(postId: string): void {
