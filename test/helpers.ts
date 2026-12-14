@@ -105,7 +105,8 @@ export class FakeChat implements Chat {
 
   async channelPosts(channelId: string, since: number): Promise<ChatPost[]> {
     return this.channelLog
-      .filter((p) => p.channelId === channelId && Math.max(p.updateAt, p.deleteAt) > since)
+      // Like kChat, `since` is inclusive.
+      .filter((p) => p.channelId === channelId && Math.max(p.updateAt, p.deleteAt) >= since)
       .map(({ channelId: _c, ...p }) => p);
   }
 

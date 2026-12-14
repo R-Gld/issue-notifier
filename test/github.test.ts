@@ -306,6 +306,26 @@ describe("GitHub polling helpers", () => {
       });
     });
 
+    it("counts each kind of author activity on its own", async () => {
+      const timelines: Record<string, object[]> = {
+        "11": [{ event: "committed", committer: { date: "2026-12-01T00:00:00Z" } }, { event: "committed" }],
+        "12": [{ event: "head_ref_force_pushed", actor: actor("someone"), created_at: "2026-12-02T00:00:00Z" }],
+        "13": [{ event: "review_requested", actor: actor("pr-author"), created_at: "2026-12-03T00:00:00Z" }],
+        "14": [{ event: "review_requested", actor: actor("rob-dev"), created_at: "2026-12-03T00:00:00Z" }],
+        "15": [{ event: "ready_for_review", actor: actor("pr-author") }],
+      };
+      mockFetch(
+        on("GET", /\/pulls\/\d+$/, { body: pr() }),
+        on("GET", /\/issues\/(\d+)\/timeline/, (c) => ({ body: timelines[/issues\/(\d+)/.exec(c.url)![1]!] })),
+      );
+      const active = async (n: number) => (await gh.pullRequestActivity(REPO, n))!.authorActiveAt;
+      expect(await active(11)).toBe("2026-12-01T00:00:00Z");
+      expect(await active(12)).toBe("2026-12-02T00:00:00Z");
+      expect(await active(13)).toBe("2026-12-03T00:00:00Z");
+      expect(await active(14)).toBeNull();
+      expect(await gh.pullRequestActivity(REPO, 15)).toMatchObject({ authorActiveAt: null, readyAt: null });
+    });
+
     it("tells merged, closed and draft pull requests, and missing ones", async () => {
       mockFetch(
         on("GET", "/pulls/6", { body: pr({ state: "closed", merged_at: "2026-12-01T00:00:00Z", requested_reviewers: undefined }) }),
