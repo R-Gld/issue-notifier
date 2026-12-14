@@ -146,7 +146,7 @@ describe("desiredReactions", () => {
 
   it("shows the review verdict, then the outcome", () => {
     expect(desiredReactions(activity(), github)).toEqual([]);
-    expect(desiredReactions(activity({ reviews: [review("a", "commented", "1")] }), github)).toEqual(["gh-pr-reviewed"]);
+    expect(desiredReactions(activity({ reviews: [review("a", "commented", "1")] }), github)).toEqual(["reviewed"]);
     expect(desiredReactions(activity({ reviews: [review("a", "changes_requested", "1")] }), github)).toEqual(["gh-pr-changes-requested"]);
     expect(desiredReactions(activity({ state: "merged", reviews: [review("a", "approved", "1")] }), github)).toEqual([
       "gh-pr-approved",
@@ -646,5 +646,76 @@ describe("PrFollowUp, edge cases", () => {
     await prs.refresh(REPO, 1);
     await prs.refresh(REPO, 999);
     expect(chat.replies(post.id)).toEqual([]);
+  });
+
+  describe("custom emojis gone since startup", () => {
+    const octicons = Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([k, v]) => [k, `:${v}:`])) as unknown as Icons;
+    const image = () => new Uint8Array([1, 2, 3]);
+    let post: ReturnType<FakeChat["say"]>;
+    let reactions: Array<[string, string]>;
+    let attempts: number;
+
+    beforeEach(() => {
+      post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { reviews: [review("alice-dev", "commented", "1")] });
+      reactions = [];
+      attempts = 0;
+      // Like kChat: reacting with an unknown custom emoji fails.
+      chat.addReaction = async (postId, emoji) => {
+        attempts++;
+        if (!chat.emojis.has(emoji)) throw new Error(`400 unknown emoji ${emoji}`);
+        reactions.push([postId, emoji]);
+      };
+    });
+
+    const prs = () => new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, github, { icons: octicons, now: () => now, image });
+
+    it("creates the emoji again, then reacts", async () => {
+      await prs().sweep({ remind: false });
+      expect(chat.emojis.has("reviewed")).toBe(true);
+      expect(reactions).toEqual([[post.id, "reviewed"]]);
+      expect(attempts).toBe(2);
+      expect(store.prPost(post.id)!.reactions).toEqual(["reviewed"]);
+    });
+
+    it("gives up for this run when the emoji cannot be created", async () => {
+      chat.denyEmojis = true;
+      await prs().sweep({ remind: false });
+      expect(reactions).toEqual([]);
+      expect(attempts).toBe(1);
+      expect(store.prPost(post.id)!.reactions).toEqual([]);
+    });
+
+    it("does not create anything when the emoji exists: the failure is elsewhere", async () => {
+      chat.emojis.add("reviewed");
+      const create = vi.spyOn(chat, "createEmoji");
+      chat.addReaction = async () => {
+        attempts++;
+        throw new Error("403 not a member");
+      };
+      await prs().sweep({ remind: false });
+      expect(create).not.toHaveBeenCalled();
+      expect(attempts).toBe(1);
+      // Nor when kChat cannot tell whether it exists.
+      chat.emojiExists = async () => {
+        throw new Error("kChat unavailable");
+      };
+      await prs().sweep({ remind: false });
+      expect(create).not.toHaveBeenCalled();
+      expect(attempts).toBe(2);
+    });
+
+    it("never tries to create a standard emoji", async () => {
+      const exists = vi.spyOn(chat, "emojiExists");
+      await new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, github0(), { now: () => now }).sweep({ remind: false });
+      expect(exists).not.toHaveBeenCalled();
+      expect(attempts).toBe(1);
+    });
+
+    const github0 = () => {
+      const gh = new FakeGitHub();
+      gh.activity.set(`${REPO}#1`, activity({ reviews: [review("alice-dev", "commented", "1")] }));
+      return gh;
+    };
   });
 });

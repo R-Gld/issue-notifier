@@ -1,7 +1,7 @@
 import type { Config, PrChannelConfig } from "./config.ts";
 import type { GitHubApi, PrActivity } from "./github.ts";
 import { messages, type PrWait } from "./i18n.ts";
-import { EMOJI_ICONS, reactionName, type Icons } from "./icons.ts";
+import { CUSTOM_EMOJIS, EMOJI_ICONS, ensureEmoji, reactionName, readImage, type Icons } from "./icons.ts";
 import { PostMissingError, type Chat, type ChatPost } from "./kchat.ts";
 import { log } from "./log.ts";
 import type { PrPostRow, Store } from "./store.ts";
@@ -93,16 +93,18 @@ export function desiredReactions(pr: PrActivity, icons: Icons): string[] {
 export class PrFollowUp {
   private readonly icons: Icons;
   private readonly now: () => Date;
+  private readonly image: (name: string) => Uint8Array<ArrayBuffer>;
 
   constructor(
     private readonly config: Config,
     private readonly store: Store,
     private readonly chat: Chat,
     private readonly github: GitHubApi,
-    opts: { icons?: Icons; now?: () => Date } = {},
+    opts: { icons?: Icons; now?: () => Date; image?: (name: string) => Uint8Array<ArrayBuffer> } = {},
   ) {
     this.icons = opts.icons ?? EMOJI_ICONS;
     this.now = opts.now ?? (() => new Date());
+    this.image = opts.image ?? readImage;
   }
 
   /**
@@ -209,7 +211,7 @@ export class PrFollowUp {
     try {
       for (const r of wanted) {
         if (present.has(r)) continue;
-        await this.chat.addReaction(post.postId, r);
+        await this.addReaction(post.postId, r);
         present.add(r);
       }
       for (const r of post.reactions) {
@@ -219,6 +221,20 @@ export class PrFollowUp {
       }
     } finally {
       this.store.updatePrPost(post.postId, { reactions: [...present] });
+    }
+  }
+
+  /**
+   * Reacts with `emoji`. A custom emoji deleted since startup makes the reaction fail: it is then
+   * created again from its shipped image (unless someone recreated it meanwhile), and retried once.
+   */
+  private async addReaction(postId: string, emoji: string): Promise<void> {
+    try {
+      await this.chat.addReaction(postId, emoji);
+    } catch (err) {
+      if (err instanceof PostMissingError || !CUSTOM_EMOJIS.has(emoji) || (await this.chat.emojiExists(emoji).catch(() => true))) throw err;
+      if (!(await ensureEmoji(this.chat, emoji, this.image))) throw err;
+      await this.chat.addReaction(postId, emoji);
     }
   }
 

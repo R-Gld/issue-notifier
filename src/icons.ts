@@ -82,12 +82,16 @@ export const GITHUB_EMOJIS: Record<keyof Icons, string> = {
   prLinked: "gh-git-pull-request",
   prMerged: "gh-git-merge",
   prClosed: "gh-git-pull-request-closed",
-  reviewCommented: "gh-pr-reviewed",
+  // The team's own emoji, reused when it exists: no duplicate next to the ones people put.
+  reviewCommented: "reviewed",
   reviewChangesRequested: "gh-pr-changes-requested",
   reviewApproved: "gh-pr-approved",
 };
 
-const readImage = (name: string): Uint8Array<ArrayBuffer> => readFileSync(new URL(`../assets/emojis/${name}.png`, import.meta.url));
+/** Names of the custom emojis the bot can create. */
+export const CUSTOM_EMOJIS: ReadonlySet<string> = new Set(Object.values(GITHUB_EMOJIS));
+
+export const readImage = (name: string): Uint8Array<ArrayBuffer> => readFileSync(new URL(`../assets/emojis/${name}.png`, import.meta.url));
 
 /**
  * The icons to use. With the GitHub set, octicons missing from the chat server are created first.
@@ -111,7 +115,8 @@ export async function resolveIcons(
   return Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([key, name]) => [key, `:${name}:`])) as unknown as Icons;
 }
 
-async function ensureEmoji(
+/** Whether the custom emoji exists, creating it from its shipped image if it does not. Never throws. */
+export async function ensureEmoji(
   chat: Pick<Chat, "emojiExists" | "createEmoji">,
   name: string,
   image: (name: string) => Uint8Array<ArrayBuffer>,
