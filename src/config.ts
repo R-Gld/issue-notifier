@@ -105,6 +105,8 @@ const fileSchema = z.object({
 
 const envSchema = z.object({
   KCHAT_TOKEN: z.string().min(1),
+  /** Token of the kChat slash command that asks for one's PR status; the command is off without it. */
+  KCHAT_COMMAND_TOKEN: z.string().optional(),
   /** Without it, webhooks are off and the reconcile alone reports activity. */
   GITHUB_WEBHOOK_SECRET: z.string().optional(),
   GITHUB_TOKEN: z.string().optional(),
@@ -143,7 +145,7 @@ export interface PrConfig {
 
 export interface Config {
   repos: RepoConfig[];
-  kchat: { url: string; token: string };
+  kchat: { url: string; token: string; commandToken?: string };
   icons: IconSetName;
   github: { token?: string; webhookSecret?: string };
   /** GitHub login (lowercased) → kChat username. */
@@ -172,7 +174,7 @@ export function buildConfig(file: unknown, env: NodeJS.ProcessEnv): Config {
       events: { ...DEFAULT_EVENTS, ...f.events, ...r.events },
       sharedChannel: perChannel.get(channelKey(r))! > 1,
     })),
-    kchat: { url: f.kchat.url.replace(/\/+$/, ""), token: e.KCHAT_TOKEN },
+    kchat: { url: f.kchat.url.replace(/\/+$/, ""), token: e.KCHAT_TOKEN, commandToken: e.KCHAT_COMMAND_TOKEN || undefined },
     icons: f.icons,
     github: { token: e.GITHUB_TOKEN || undefined, webhookSecret: e.GITHUB_WEBHOOK_SECRET || undefined },
     team: new Map(Object.entries(f.team).map(([gh, kchat]) => [gh.toLowerCase(), kchat.replace(/^@/, "")])),

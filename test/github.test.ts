@@ -263,6 +263,8 @@ describe("GitHub polling helpers", () => {
   describe("pullRequestActivity", () => {
     const gh = new GitHub(() => [REPO]);
     const pr = (extra: Record<string, unknown> = {}) => ({
+      title: "Fix it",
+      html_url: "https://github.com/Acme/Widgets/pull/5",
       state: "open",
       merged_at: null,
       draft: false,
@@ -293,6 +295,8 @@ describe("GitHub polling helpers", () => {
         }),
       );
       expect(await gh.pullRequestActivity(REPO, 5)).toEqual({
+        title: "Fix it",
+        url: "https://github.com/Acme/Widgets/pull/5",
         state: "open",
         draft: false,
         author: "Pr-Author",

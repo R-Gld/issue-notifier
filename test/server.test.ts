@@ -2,6 +2,7 @@ import { sign } from "@octokit/webhooks-methods";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Notifier } from "../src/notifier.ts";
+import { PrFollowUp } from "../src/prs.ts";
 import { createApp } from "../src/server.ts";
 import { Store } from "../src/store.ts";
 import { FakeChat, FakeGitHub, fixture, REPO, testConfig, user } from "./helpers.ts";
@@ -153,3 +154,54 @@ describe("without a webhook secret", () => {
     }
   });
 });
+
+describe("PR status slash command", () => {
+  const TOKEN = "cmd-token";
+  let url: string;
+  let stop: () => void;
+  let prs: PrFollowUp;
+
+  const ask = (fields: Record<string, string>) =>
+    fetch(`${url}/kchat/command`, {
+      method: "POST",
+      body: new URLSearchParams(fields),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+
+  beforeEach(async () => {
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    prs = new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, new FakeGitHub());
+    const server = createApp({ secret: SECRET, notifier, store, command: { token: TOKEN, prs } });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    stop = () => server.close();
+  });
+  afterEach(() => stop());
+
+  it("acknowledges to the user alone, then sends the status as a direct message", async () => {
+    const res = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", command: "/desktop-pr-status", text: "" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ response_type: "ephemeral", text: "📬 L'état de tes PR t'attend en message privé." });
+    await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("Rien à reviewer") }));
+  });
+
+  it("refuses wrong or missing tokens, and requests without a user", async () => {
+    expect((await ask({ token: "nope", user_id: "u", user_name: "x" })).status).toBe(401);
+    expect((await ask({ token: "cmd-tokeN", user_id: "u", user_name: "x" })).status).toBe(401);
+    expect((await ask({ user_id: "u", user_name: "x" })).status).toBe(401);
+    expect((await ask({ token: TOKEN, user_name: "x" })).status).toBe(400);
+    expect((await ask({ token: TOKEN, user_id: "u" })).status).toBe(400);
+    expect(chat.posts).toEqual([]);
+  });
+
+  it("rejects oversized requests", async () => {
+    const res = await fetch(`${url}/kchat/command`, { method: "POST", body: "x".repeat(6 * 1024 * 1024) }).catch(() => null);
+    if (res) expect(res.status).toBe(413);
+  });
+
+  it("is off without a command token", async () => {
+    const res = await fetch(`${base}/kchat/command`, { method: "POST", body: new URLSearchParams({ token: TOKEN, user_id: "u", user_name: "x" }) });
+    expect(res.status).toBe(404);
+  });
+});
+

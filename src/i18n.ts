@@ -77,6 +77,22 @@ export interface Messages {
   prApprovedBy: (by: string) => string;
   prMergedBy: (by: string) => string;
   prClosedBy: (by: string) => string;
+  /** Answer to the PR status slash command, sent as a direct message. */
+  prStatus: {
+    title: string;
+    toReview: (count: number) => string;
+    mine: (count: number) => string;
+    nothingToReview: string;
+    noneOfYours: string;
+    /** Nothing at all: no section is shown. */
+    allClear: string;
+    /** How long the PR has been waiting, in business days. */
+    waiting: (days: number) => string;
+    state: Record<PrWait | "draft", string>;
+    /** Ephemeral answer in the channel where the command was typed. */
+    sent: string;
+    failed: string;
+  };
   /** The 🆙 posted under a PR announcement that waits, with the people it waits on. */
   prReminder: (wait: PrWait, mentions: string) => string;
 }
@@ -129,6 +145,24 @@ const en = (i: Icons): Messages => ({
   prMerged: (pr, by) => `${i.prMerged} PR ${pr} merged by ${by}`,
   prClosed: (pr, by) => `${i.prClosed} PR ${pr} closed without merge by ${by}`,
   prApprovedBy: (by) => `${i.reviewApproved} Approved by ${by}`,
+  prStatus: {
+    title: "#### 🔍 Your pull requests",
+    toReview: (n) => `**To review** (${n})`,
+    mine: (n) => `**Yours** (${n})`,
+    nothingToReview: "_No pull request is waiting for your review._",
+    noneOfYours: "_You have no open pull request._",
+    allClear: "Nothing to review, and no open pull request of yours. 🎉",
+    waiting: (d) => (d === 0 ? "since today" : `for ${d} business day${d > 1 ? "s" : ""}`),
+    state: {
+      review: "👀 waiting for a review",
+      rereview: "🔁 new changes waiting for a review",
+      changes: "✏️ review comments to address",
+      merge: "✅ approved, ready to merge",
+      draft: "📝 draft",
+    },
+    sent: "📬 Your pull request status is in your direct messages.",
+    failed: "⚠️ Could not read the pull requests' status, try again in a moment.",
+  },
   prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
   prClosedBy: (by) => `${i.prClosed} Closed without merge by ${by}`,
   prReminder: (wait, mentions) =>
@@ -190,6 +224,24 @@ const fr = (i: Icons): Messages => ({
   prMerged: (pr, by) => `${i.prMerged} PR ${pr} mergée par ${by}`,
   prClosed: (pr, by) => `${i.prClosed} PR ${pr} fermée sans merge par ${by}`,
   prApprovedBy: (by) => `${i.reviewApproved} Approuvée par ${by}`,
+  prStatus: {
+    title: "#### 🔍 Tes pull requests",
+    toReview: (n) => `**À reviewer** (${n})`,
+    mine: (n) => `**Les tiennes** (${n})`,
+    nothingToReview: "_Aucune PR n'attend ta review._",
+    noneOfYours: "_Tu n'as aucune PR ouverte._",
+    allClear: "Rien à reviewer, et aucune PR ouverte à ton nom. 🎉",
+    waiting: (d) => (d === 0 ? "depuis aujourd'hui" : `depuis ${d} jour${d > 1 ? "s" : ""} ouvré${d > 1 ? "s" : ""}`),
+    state: {
+      review: "👀 en attente de review",
+      rereview: "🔁 nouvelles modifications en attente de review",
+      changes: "✏️ commentaires de review à traiter",
+      merge: "✅ approuvée, prête à être mergée",
+      draft: "📝 draft",
+    },
+    sent: "📬 L'état de tes PR t'attend en message privé.",
+    failed: "⚠️ Impossible de lire l'état des PR, réessaie dans un instant.",
+  },
   prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,
   prClosedBy: (by) => `${i.prClosed} Fermée sans merge par ${by}`,
   prReminder: (wait, mentions) =>

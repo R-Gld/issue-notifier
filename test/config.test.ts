@@ -41,6 +41,14 @@ describe("config", () => {
     expect(() => testConfig({ pullRequests: { channels: ["x"], remindAfterDays: 0.5 } })).toThrow();
   });
 
+  it("enables the slash command with its token only", () => {
+    const env = { KCHAT_TOKEN: "t" };
+    const file = { kchat: { url: "https://chat.example.com", team: "acme" }, repos: [{ repo: REPO, channel: "c" }] };
+    expect(buildConfig(file, env).kchat.commandToken).toBeUndefined();
+    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: "" }).kchat.commandToken).toBeUndefined();
+    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: "abc" }).kchat.commandToken).toBe("abc");
+  });
+
   it("uses GitHub's icons unless told otherwise", () => {
     expect(testConfig().icons).toBe("github");
     expect(testConfig({ icons: "emoji" }).icons).toBe("emoji");

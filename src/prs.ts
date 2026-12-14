@@ -4,6 +4,7 @@ import { messages, type PrWait } from "./i18n.ts";
 import { CUSTOM_EMOJIS, EMOJI_ICONS, ensureEmoji, reactionName, readImage, type Icons } from "./icons.ts";
 import { PostMissingError, type Chat, type ChatPost } from "./kchat.ts";
 import { log } from "./log.ts";
+import { plain } from "./render.ts";
 import type { PrPostRow, Store } from "./store.ts";
 
 const PR_LINK = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i;
@@ -11,6 +12,12 @@ const PR_LINK = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i;
 const MENTION = /(?<![\w@])@([a-z0-9][a-z0-9._-]*)/gi;
 const BROADCAST = new Set(["all", "channel", "here"]);
 const DAY_MS = 86_400_000;
+
+/** `[desktop-kDrive#12](url)`: the repository's short name, as GitHub writes it. */
+const prLink = (pr: PrActivity) => {
+  const m = /github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/.exec(pr.url);
+  return `[${m ? `${m[1]}#${m[2]}` : pr.url}](${pr.url})`;
+};
 
 /** The pull request an announcement is about (its first GitHub PR link), and who it asks. */
 export function parseAnnouncement(message: string): { repo: string; number: number; mentions: string[] } | null {
@@ -74,6 +81,13 @@ export function addBusinessDays(from: string, days: number, timezone: string): D
     if (!["Sat", "Sun"].includes(weekday.format(t))) left--;
   }
   return new Date(t);
+}
+
+/** Whole business days from `from` to `to`: 0 the same day, 1 a business day later… */
+export function businessDaysBetween(from: string, to: Date, timezone: string): number {
+  let days = 0;
+  while (days < 365 && addBusinessDays(from, days + 1, timezone) <= to) days++;
+  return days;
 }
 
 /** Reactions an announcement should carry: where the reviews stand, then merged or closed. None on drafts. */
@@ -274,6 +288,62 @@ export class PrFollowUp {
     await this.chat.createPost(post.channelId, message, post.postId);
     this.store.updatePrPost(post.postId, { remindedAt: this.now().toISOString() });
     log.info("pull request reminder posted", { channel: channel.channel, pr: `${post.repo}#${post.number}`, wait: t.wait });
+  }
+
+  /**
+   * The answer to the PR status command for a kChat user: the announced PRs waiting for their
+   * review, then their own, the longest waiting first. A line per PR, nobody mentioned.
+   */
+  async status(username: string): Promise<string> {
+    const me = username.toLowerCase();
+    const channels = this.config.pullRequests?.channels ?? [];
+    const t = messages(channels[0]?.locale ?? "en", this.icons).prStatus;
+    const toReview: Array<{ since: string; line: string }> = [];
+    const mine: Array<{ since: string; line: string }> = [];
+    const seen = new Set<string>();
+    for (const channel of channels) {
+      const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
+      for (const post of this.store.activePrPosts(channelId)) {
+        const key = `${post.repo}#${post.number}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const pr = await this.github.pullRequestActivity(post.repo, post.number);
+        if (!pr || pr.state !== "open") continue;
+        const author = this.config.team.get(pr.author.toLowerCase())?.toLowerCase() ?? post.poster;
+        const now = turn(pr, post.announcedAt);
+        const since = now?.since ?? post.announcedAt;
+        const describe = (state: string) =>
+          `- ${prLink(pr)} ${plain(pr.title)} · ${state}${now ? ` ${t.waiting(businessDaysBetween(since, this.now(), this.config.reconcile.timezone))}` : ""}`;
+        if (author === me) mine.push({ since, line: describe(t.state[now?.wait ?? "draft"]) });
+        else if (now?.on === "reviewers" && this.mentions(now, post, pr).includes(me)) toReview.push({ since, line: describe(t.state[now.wait]) });
+      }
+    }
+    if (!toReview.length && !mine.length) return `${t.title}\n${t.allClear}`;
+    const section = (header: string, lines: typeof mine, empty: string) =>
+      [header, ...(lines.length ? lines.sort((a, b) => a.since.localeCompare(b.since)).map((l) => l.line) : [empty])].join("\n");
+    return [t.title, section(t.toReview(toReview.length), toReview, t.nothingToReview), section(t.mine(mine.length), mine, t.noneOfYours)].join("\n\n");
+  }
+
+  /** What the slash command answers right away, only to whoever typed it. */
+  statusSent(): string {
+    return messages(this.config.pullRequests?.channels[0]?.locale ?? "en", this.icons).prStatus.sent;
+  }
+
+  /**
+   * Sends a kChat user their PR status as a direct message. Failures are logged and, when
+   * possible, reported to them; this never throws.
+   */
+  async sendStatus(userId: string, username: string): Promise<void> {
+    const locale = this.config.pullRequests?.channels[0]?.locale ?? "en";
+    let channelId: string | undefined;
+    try {
+      channelId = await this.chat.directChannel(userId);
+      await this.chat.createPost(channelId, await this.status(username));
+      log.info("pull request status sent", { user: username });
+    } catch (err) {
+      log.error("pull request status failed", { user: username, err });
+      if (channelId) await this.chat.createPost(channelId, messages(locale, this.icons).prStatus.failed).catch(() => undefined);
+    }
   }
 
   /**

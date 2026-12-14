@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrActivity } from "../src/github.ts";
 import { EMOJI_ICONS, GITHUB_EMOJIS, type Icons } from "../src/icons.ts";
 import { Notifier } from "../src/notifier.ts";
-import { addBusinessDays, desiredReactions, parseAnnouncement, PrFollowUp, turn, verdict } from "../src/prs.ts";
+import { addBusinessDays, businessDaysBetween, desiredReactions, parseAnnouncement, PrFollowUp, turn, verdict } from "../src/prs.ts";
 import { Store } from "../src/store.ts";
 import { FakeChat, FakeGitHub, REPO, testConfig } from "./helpers.ts";
 
 const TZ = "Europe/Zurich";
 const review = (user: string, state: PrActivity["reviews"][number]["state"], at: string) => ({ user, state, at });
 const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
+  title: "A change",
+  url: "https://github.com/acme/widgets/pull/42",
   state: "open",
   draft: false,
   author: "pr-author",
@@ -139,6 +141,17 @@ describe("addBusinessDays", () => {
     // landing on Monday 00:30 counts. In UTC it would only count on Monday 23:30.
     expect(addBusinessDays("2026-12-11T23:30:00Z", 1, TZ).toISOString()).toBe("2026-12-13T23:30:00.000Z");
     expect(addBusinessDays("2026-12-11T23:30:00Z", 1, "UTC").toISOString()).toBe("2026-12-14T23:30:00.000Z");
+  });
+});
+
+describe("businessDaysBetween", () => {
+  it("counts whole business days", () => {
+    const from = "2026-12-11T09:00:00Z"; // Friday
+    expect(businessDaysBetween(from, new Date("2026-12-11T17:00:00Z"), TZ)).toBe(0);
+    expect(businessDaysBetween(from, new Date("2026-12-14T08:59:59Z"), TZ)).toBe(0);
+    expect(businessDaysBetween(from, new Date("2026-12-14T09:00:00Z"), TZ)).toBe(1);
+    expect(businessDaysBetween(from, new Date("2026-12-18T10:00:00Z"), TZ)).toBe(5);
+    expect(businessDaysBetween(from, new Date("2030-01-01T00:00:00Z"), TZ)).toBe(365);
   });
 });
 
@@ -842,6 +855,151 @@ describe("PrFollowUp, edge cases", () => {
       store.updatePrPost(post.id, { done: false });
       await en.sweep({ remind: false });
       expect(chat.replies(post.id).at(-1)).toBe(":gh-git-merge: Merged by **rob-dev**");
+    });
+  });
+
+  describe("status command", () => {
+    let prs: PrFollowUp;
+    const announce = (n: number, who: string, at: number, mentions = "") => chat.say(CHANNEL, who, `${PR(n)} ${mentions}`, at);
+    const setAs = (n: number, extra: Partial<PrActivity>) =>
+      github.activity.set(`${REPO}#${n}`, activity({ title: `PR ${n}`, url: `https://github.com/Acme/Widgets/pull/${n}`, ...extra }));
+
+    beforeEach(() => {
+      prs = setup();
+      now = new Date(MONDAY + 3 * DAY); // Thursday
+    });
+
+    it("says so cleanly when there is nothing", async () => {
+      expect(await prs.status("jane.doe")).toBe("#### 🔍 Tes pull requests\nRien à reviewer, et aucune PR ouverte à ton nom. 🎉");
+    });
+
+    it("lists the PRs waiting for my review, then mine, the longest waiting first", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe"); // Rob's, asks Jane
+      announce(2, "u-rob", MONDAY + DAY, "@jane.doe"); // Rob's, reviewed by Jane: Rob's turn
+      announce(3, "u-jane", MONDAY - DAY, "@rob.dev"); // Jane's, approved
+      announce(4, "u-jane", MONDAY, "@rob.dev"); // Jane's, draft
+      announce(5, "u-rob", MONDAY, "@alice.dev"); // Rob's, asks Alice only
+      announce(6, "u-jane", MONDAY + 2 * DAY, "@rob.dev"); // Jane's, changes requested
+      announce(7, "u-rob", MONDAY + 2 * DAY); // Rob's, Jane asked on GitHub... not in team
+      announce(8, "u-rob", MONDAY - 2 * DAY, "@jane.doe"); // Rob's, merged
+      setAs(1, { author: "rob-dev" });
+      setAs(2, { author: "rob-dev", reviews: [review("jane-gh", "commented", at(MONDAY + DAY + 1000))] });
+      setAs(3, { author: "jane-gh", reviews: [review("rob-dev", "approved", at(MONDAY + 2 * DAY))] });
+      setAs(4, { author: "jane-gh", draft: true });
+      setAs(5, { author: "rob-dev" });
+      setAs(6, { author: "jane-gh", reviews: [review("rob-dev", "changes_requested", at(MONDAY + 3 * DAY))] });
+      setAs(7, { author: "rob-dev", requestedReviewers: ["jane-gh"] });
+      setAs(8, { author: "rob-dev", state: "merged" });
+      await prs.sweep({ remind: false });
+      expect(await prs.status("Jane.Doe")).toBe(
+        [
+          "#### 🔍 Tes pull requests",
+          "**À reviewer** (1)\n- [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés",
+          [
+            "**Les tiennes** (3)",
+            "- [Widgets#4](https://github.com/Acme/Widgets/pull/4) PR 4 · 📝 draft",
+            "- [Widgets#3](https://github.com/Acme/Widgets/pull/3) PR 3 · ✅ approuvée, prête à être mergée depuis 1 jour ouvré",
+            "- [Widgets#6](https://github.com/Acme/Widgets/pull/6) PR 6 · ✏️ commentaires de review à traiter depuis aujourd'hui",
+          ].join("\n"),
+        ].join("\n\n"),
+      );
+    });
+
+    it("finds reviewers through the team, and my PRs through the team before the announcer", async () => {
+      const team = { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev", "jane-gh": "jane.doe" } };
+      prs = setup({}, team);
+      announce(1, "u-rob", MONDAY); // no mention: Jane is asked on GitHub
+      announce(2, "u-rob", MONDAY); // announced by Rob, written by Jane
+      setAs(1, { author: "rob-dev", requestedReviewers: ["Jane-GH"] });
+      setAs(2, { author: "jane-gh", reviews: [review("alice-dev", "commented", at(MONDAY)), review("rob-dev", "approved", at(MONDAY))], authorActiveAt: at(MONDAY + DAY) });
+      await prs.sweep({ remind: false });
+      const status = await prs.status("jane.doe");
+      expect(status).toContain("**À reviewer** (1)\n- [Widgets#1]");
+      expect(status).toContain("**Les tiennes** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 🔁 nouvelles modifications en attente de review depuis 2 jours ouvrés");
+      // Rob, who announced it, sees it as one he reviews again, not as his.
+      expect(await prs.status("rob.dev")).toBe(
+        "#### 🔍 Tes pull requests\n\n**À reviewer** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 🔁 nouvelles modifications en attente de review depuis 2 jours ouvrés\n\n**Les tiennes** (1)\n- [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés",
+      );
+    });
+
+    it("leaves out PRs merged since the last sync, and drafts I am asked to review", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      announce(2, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      setAs(2, { author: "rob-dev", draft: true });
+      await prs.sweep({ remind: false });
+      setAs(1, { author: "rob-dev", state: "merged" });
+      expect(await prs.status("jane.doe")).toBe("#### 🔍 Tes pull requests\nRien à reviewer, et aucune PR ouverte à ton nom. 🎉");
+      // Rob's own list keeps his draft only.
+      expect(await prs.status("rob.dev")).toContain("**Les tiennes** (1)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 📝 draft");
+    });
+
+    it("shows an empty section when only the other one has PRs", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      await prs.sweep({ remind: false });
+      expect(await prs.status("rob.dev")).toContain("**À reviewer** (0)\n_Aucune PR n'attend ta review._\n\n**Les tiennes** (1)");
+      expect(await prs.status("jane.doe")).toContain("**Les tiennes** (0)\n_Tu n'as aucune PR ouverte._");
+    });
+
+    it("lists a PR announced twice once, and skips those GitHub no longer knows", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      announce(1, "u-rob", MONDAY + 1000, "@jane.doe rappel");
+      announce(2, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      await prs.sweep({ remind: false });
+      setAs(2, { author: "rob-dev" });
+      github.activity.delete(`${REPO}#2`);
+      store.updatePrPost(store.activePrPosts(CHANNEL).find((p) => p.number === 2)?.postId ?? "", { done: false });
+      expect(await prs.status("jane.doe")).toContain("**À reviewer** (1)\n- [Widgets#1]");
+    });
+
+    it("writes in the language of the first PR channel, and links unusual URLs as they are", async () => {
+      prs = setup({ channels: [{ channel: "desktop-prs", locale: "en" }] });
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev", url: "https://example.com/x" });
+      await prs.sweep({ remind: false });
+      expect(await prs.status("jane.doe")).toBe(
+        "#### 🔍 Your pull requests\n\n**To review** (1)\n- [https://example.com/x](https://example.com/x) PR 1 · 👀 waiting for a review for 3 business days\n\n**Yours** (0)\n_You have no open pull request._",
+      );
+      expect(prs.statusSent()).toBe("📬 Your pull request status is in your direct messages.");
+      expect(new PrFollowUp(testConfig(), store, chat, github).statusSent()).toBe("📬 Your pull request status is in your direct messages.");
+      expect(await new PrFollowUp(testConfig(), store, chat, github).status("x")).toContain("Nothing to review");
+    });
+
+    it("neutralises mentions and links in PR titles", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev", title: "Ping @channel see https://evil.example" });
+      await prs.sweep({ remind: false });
+      const status = await prs.status("jane.doe");
+      expect(status).toContain("Ping @\u2060channel see `https://evil.example`");
+    });
+
+    it("sends the status as a direct message", async () => {
+      await prs.sendStatus("u-jane", "jane.doe");
+      expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("Rien à reviewer") });
+    });
+
+    it("tells the user when the status cannot be built, and never throws", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      await prs.sweep({ remind: false });
+      github.pullRequestActivity = async () => {
+        throw new Error("rate limited");
+      };
+      await prs.sendStatus("u-jane", "jane.doe");
+      expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: "⚠️ Impossible de lire l'état des PR, réessaie dans un instant." });
+      chat.directChannel = async () => {
+        throw new Error("kChat unavailable");
+      };
+      const count = chat.posts.length;
+      await prs.sendStatus("u-jane", "jane.doe");
+      expect(chat.posts).toHaveLength(count);
+      chat.directChannel = async (id) => `dm/${id}`;
+      chat.createPost = async () => {
+        throw new Error("kChat unavailable");
+      };
+      await prs.sendStatus("u-jane", "jane.doe");
     });
   });
 });
