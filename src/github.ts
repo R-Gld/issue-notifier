@@ -20,7 +20,7 @@ export interface PrActivity {
   requestedReviewers: string[];
   /** Reviews by people other than the author, oldest first, bots excluded. */
   reviews: Array<{ user: string; state: ReviewState; at: string }>;
-  /** The author's last push, comment, reply or review request; null if none. */
+  /** The author's last new commit, comment, reply or review request; null if none. Rebases do not count. */
   authorActiveAt: string | null;
   /** When the PR last left draft; null if it never was one. */
   readyAt: string | null;
@@ -67,8 +67,9 @@ interface GhTimelineEvent {
   /** `reviewed` events: the verdict and when it was submitted. */
   state?: string;
   submitted_at?: string;
-  /** `committed` events carry no created_at. */
-  committer?: { date?: string };
+  /** `committed` events carry no created_at: the author's date survives rebases, the committer's does not. */
+  author?: { date?: string };
+  parents?: unknown[];
   source?: {
     issue?: GhIssue & {
       repository?: { full_name: string };
@@ -257,14 +258,13 @@ export class GitHub implements GitHubApi {
       if (isBot(who)) continue;
       const byAuthor = who?.login.toLowerCase() === author;
       switch (e.event) {
+        // New work only: a rebase rewrites commits (and force-pushes them) but keeps their author
+        // date; merging the base branch in only catches up with it. Neither counts.
         case "committed":
-          authorActive(e.committer?.date);
+          if ((e.parents?.length ?? 1) <= 1) authorActive(e.author?.date);
           break;
         case "ready_for_review":
           if (e.created_at && (!readyAt || e.created_at > readyAt)) readyAt = e.created_at;
-          authorActive(e.created_at);
-          break;
-        case "head_ref_force_pushed":
           authorActive(e.created_at);
           break;
         case "commented":

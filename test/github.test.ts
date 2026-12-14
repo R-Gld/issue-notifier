@@ -276,7 +276,7 @@ describe("GitHub polling helpers", () => {
         on("GET", "/pulls/5", { body: pr() }),
         on("GET", "/issues/5/timeline", {
           body: [
-            { event: "committed", committer: { date: "2026-12-01T09:00:00Z" } },
+            { event: "committed", author: { date: "2026-12-01T09:00:00Z" }, committer: { date: "2026-12-09T09:00:00Z" } },
             { event: "reviewed", user: actor("rob-dev"), state: "CHANGES_REQUESTED", submitted_at: "2026-12-02T09:00:00Z" },
             { event: "reviewed", user: actor("alice-dev"), state: "commented", submitted_at: "2026-12-01T12:00:00Z" },
             { event: "reviewed", user: actor("pr-author"), state: "commented", submitted_at: "2026-12-03T09:00:00Z" },
@@ -308,8 +308,13 @@ describe("GitHub polling helpers", () => {
 
     it("counts each kind of author activity on its own", async () => {
       const timelines: Record<string, object[]> = {
-        "11": [{ event: "committed", committer: { date: "2026-12-01T00:00:00Z" } }, { event: "committed" }],
-        "12": [{ event: "head_ref_force_pushed", actor: actor("someone"), created_at: "2026-12-02T00:00:00Z" }],
+        "11": [{ event: "committed", author: { date: "2026-12-01T00:00:00Z" }, parents: [{}] }, { event: "committed" }],
+        // A rebase: commits rewritten and force-pushed, author dates unchanged; then develop merged in.
+        "12": [
+          { event: "committed", author: { date: "2026-12-01T00:00:00Z" }, committer: { date: "2026-12-05T00:00:00Z" } },
+          { event: "head_ref_force_pushed", actor: actor("pr-author"), created_at: "2026-12-05T00:00:01Z" },
+          { event: "committed", author: { date: "2026-12-06T00:00:00Z" }, committer: { date: "2026-12-06T00:00:00Z" }, parents: [{}, {}] },
+        ],
         "13": [{ event: "review_requested", actor: actor("pr-author"), created_at: "2026-12-03T00:00:00Z" }],
         "14": [{ event: "review_requested", actor: actor("rob-dev"), created_at: "2026-12-03T00:00:00Z" }],
         "15": [{ event: "ready_for_review", actor: actor("pr-author") }],
@@ -320,7 +325,7 @@ describe("GitHub polling helpers", () => {
       );
       const active = async (n: number) => (await gh.pullRequestActivity(REPO, n))!.authorActiveAt;
       expect(await active(11)).toBe("2026-12-01T00:00:00Z");
-      expect(await active(12)).toBe("2026-12-02T00:00:00Z");
+      expect(await active(12)).toBe("2026-12-01T00:00:00Z");
       expect(await active(13)).toBe("2026-12-03T00:00:00Z");
       expect(await active(14)).toBeNull();
       expect(await gh.pullRequestActivity(REPO, 15)).toMatchObject({ authorActiveAt: null, readyAt: null });
