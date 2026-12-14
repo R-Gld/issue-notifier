@@ -652,6 +652,15 @@ describe("PrFollowUp, edge cases", () => {
     expect(chat.replies(post.id)).toHaveLength(2);
   });
 
+  it("reacts on a webhook about a PR announced since the last run", async () => {
+    const prs = setup();
+    await prs.sweep({ remind: false });
+    const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY + 1000);
+    setPr(1, { reviews: [review("alice-dev", "approved", at(MONDAY + 2000))] });
+    await prs.refresh(REPO, 1);
+    expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark"]);
+  });
+
   it("never posts reminders on a webhook, even when one is due", async () => {
     const prs = setup();
     const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
@@ -994,6 +1003,18 @@ describe("PrFollowUp, edge cases", () => {
       const octicons = Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([k, v]) => [k, `:${v}:`])) as unknown as Icons;
       const github_ = new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, github, { icons: octicons, now: () => now });
       expect(await github_.status("jane.doe")).toContain(line(":gh-git-pull-request:", "💬"));
+    });
+
+    it("includes PRs announced since the last run", async () => {
+      await prs.sweep({ remind: false });
+      announce(1, "u-rob", MONDAY + 3 * DAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      expect(await plainStatus(prs, "jane.doe")).toContain("**À reviewer** (1)\n- [Widgets#1]");
+      // A channel that cannot be read keeps what is known.
+      chat.channelPosts = async () => {
+        throw new Error("403");
+      };
+      expect(await plainStatus(prs, "jane.doe")).toContain("**À reviewer** (1)\n- [Widgets#1]");
     });
 
     it("sends the status as a direct message", async () => {
