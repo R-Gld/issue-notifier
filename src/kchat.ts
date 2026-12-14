@@ -175,10 +175,21 @@ export class KChat implements Chat {
   }
 
   async removeReaction(postId: string, emoji: string): Promise<void> {
+    const me = await this.me();
     try {
-      await this.request("DELETE", `/users/${await this.me()}/posts/${postId}/reactions/${encodeURIComponent(emoji)}`);
+      await this.request("DELETE", `/users/${me}/posts/${postId}/reactions/${encodeURIComponent(emoji)}`);
     } catch (err) {
       if (err instanceof HttpError && err.status === 404) return;
+      // kChat answers 403, not 404, when the reaction is already gone: only a reaction still there
+      // means the removal was really refused.
+      if (err instanceof HttpError && err.status === 403) {
+        // A post without reactions lists `null`; a failed lookup proves nothing.
+        const left = await this.request<Array<{ user_id: string; emoji_name: string }> | null>("GET", `/posts/${postId}/reactions`).then(
+          (r) => r ?? [],
+          () => null,
+        );
+        if (left && !left.some((r) => r.user_id === me && r.emoji_name === emoji)) return;
+      }
       throw err;
     }
   }

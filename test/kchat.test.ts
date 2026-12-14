@@ -166,11 +166,26 @@ describe("KChat custom emojis", () => {
       expect(calls[1]!.body).toEqual({ user_id: "bot1", post_id: "p1", emoji_name: "gh-pr-approved" });
     });
 
+    it("takes a 403 on removal for an absent reaction only when the reaction is indeed gone", async () => {
+      mockFetch(
+        on("GET", "/users/me", { body: { id: "bot1" } }),
+        on("DELETE", "/reactions/", { status: 403 }),
+        on("GET", "/posts/gone/reactions", { body: null }),
+        on("GET", "/posts/other/reactions", { body: [{ user_id: "someone", emoji_name: "eyes" }, { user_id: "bot1", emoji_name: "x" }] }),
+        on("GET", "/posts/kept/reactions", { body: [{ user_id: "bot1", emoji_name: "eyes" }] }),
+        on("GET", "/posts/broken/reactions", { status: 401 }),
+      );
+      await kchat.removeReaction("gone", "eyes");
+      await kchat.removeReaction("other", "eyes");
+      await expect(kchat.removeReaction("kept", "eyes")).rejects.toBeInstanceOf(HttpError);
+      await expect(kchat.removeReaction("broken", "eyes")).rejects.toMatchObject({ status: 403 });
+    }, 10_000);
+
     it("reports a deleted post on reaction, and passes other errors", async () => {
       mockFetch(
         on("GET", "/users/me", { body: { id: "bot1" } }),
         on("POST", "/reactions", (c) => ({ status: (c.body as { post_id: string }).post_id === "gone" ? 404 : 403 })),
-        on("DELETE", "/reactions/", { status: 403 }),
+        on("DELETE", "/reactions/", { status: 401 }),
       );
       await expect(kchat.addReaction("gone", "x")).rejects.toBeInstanceOf(PostMissingError);
       await expect(kchat.addReaction("p1", "x")).rejects.toBeInstanceOf(HttpError);
