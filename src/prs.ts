@@ -144,6 +144,8 @@ export class PrFollowUp {
    * throws: the webhook's other work (issue threads) must not be reported as failed because of it.
    */
   async refresh(repo: string, number: number): Promise<void> {
+    // A PR announced since the last run is not known yet: read the channels first.
+    await this.scanAll();
     for (const post of this.store.prPostsOf(repo, number)) {
       const channel = await this.channelOf(post.channelId);
       if (channel) await this.sync(channel, post, false);
@@ -160,6 +162,20 @@ export class PrFollowUp {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Reads the announcements of every channel posted since the last scan. Never throws: a channel
+   * that cannot be read keeps the announcements known so far.
+   */
+  private async scanAll(): Promise<void> {
+    for (const channel of this.config.pullRequests?.channels ?? []) {
+      try {
+        await this.scan(await this.chat.resolveChannel(channel.kchatTeam, channel.channel));
+      } catch (err) {
+        log.warn("cannot read pull request channel", { channel: channel.channel, err });
+      }
+    }
   }
 
   /** Records the announcements posted, edited or deleted since the previous scan. */
@@ -301,6 +317,8 @@ export class PrFollowUp {
     const icons = this.config.pullRequests?.statusIcons ?? {};
     const prIcon = icons.pr ?? this.icons.prOpen;
     const threadIcon = icons.thread ?? "💬";
+    // Announcements posted since the last run count too.
+    await this.scanAll();
     const toReview: Array<{ since: string; line: string }> = [];
     const mine: Array<{ since: string; line: string }> = [];
     const seen = new Set<string>();
