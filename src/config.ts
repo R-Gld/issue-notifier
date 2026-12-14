@@ -79,6 +79,28 @@ const fileSchema = z.object({
       timezone: z.string().default("Europe/Zurich"),
     })
     .default({ cron: "0 6 * * *", timezone: "Europe/Zurich" }),
+  /** Channels where people announce pull requests: the bot follows them up. Off when absent. */
+  pullRequests: z
+    .object({
+      channels: z
+        .array(
+          z.union([
+            z
+              .string()
+              .min(1)
+              .transform((channel) => ({ channel, kchatTeam: undefined as string | undefined, locale: undefined as Locale | undefined })),
+            z.object({ channel: z.string().min(1), kchatTeam: z.string().min(1).optional(), locale: z.enum(LOCALES).optional() }),
+          ]),
+        )
+        .min(1),
+      /** Business days without progress before 🆙 is posted in the announcement's thread. */
+      remindAfterDays: z.number().int().positive().default(5),
+      /** When reactions are refreshed and reminders posted: office hours by default. */
+      cron: z.string().default("0 9-17 * * 1-5"),
+      /** How far back the first scan of a channel reads announcements. */
+      lookbackDays: z.number().int().positive().default(30),
+    })
+    .optional(),
 });
 
 const envSchema = z.object({
@@ -105,6 +127,20 @@ export interface RepoConfig {
   githubId?: number;
 }
 
+/** A channel where pull requests are announced. */
+export interface PrChannelConfig {
+  kchatTeam: string;
+  channel: string;
+  locale: Locale;
+}
+
+export interface PrConfig {
+  channels: PrChannelConfig[];
+  remindAfterDays: number;
+  cron: string;
+  lookbackDays: number;
+}
+
 export interface Config {
   repos: RepoConfig[];
   kchat: { url: string; token: string };
@@ -114,6 +150,8 @@ export interface Config {
   team: Map<string, string>;
   excerptLength: number;
   reconcile: { cron: string; timezone: string };
+  /** Follow-up of announced pull requests; null when no channel is configured. */
+  pullRequests: PrConfig | null;
   dbPath: string;
   port: number;
   host: string;
@@ -140,6 +178,16 @@ export function buildConfig(file: unknown, env: NodeJS.ProcessEnv): Config {
     team: new Map(Object.entries(f.team).map(([gh, kchat]) => [gh.toLowerCase(), kchat.replace(/^@/, "")])),
     excerptLength: f.comments.excerptLength,
     reconcile: f.reconcile,
+    pullRequests: f.pullRequests
+      ? {
+          ...f.pullRequests,
+          channels: f.pullRequests.channels.map((c) => ({
+            kchatTeam: c.kchatTeam ?? f.kchat.team,
+            channel: c.channel,
+            locale: c.locale ?? f.locale,
+          })),
+        }
+      : null,
     dbPath: e.DB_PATH,
     port: e.PORT,
     host: e.HOST,

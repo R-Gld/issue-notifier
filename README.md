@@ -117,7 +117,7 @@ The repository's `compose.yml` is the same as above, plus `build: .`.
    - Payload URL: `https://<your-host>/webhook`
    - Content type: `application/json`
    - Secret: the value of `GITHUB_WEBHOOK_SECRET`
-   - Events: *Let me select individual events* → **Issues**, **Issue comments**, **Pull requests**
+   - Events: *Let me select individual events* → **Issues**, **Issue comments**, **Pull requests** (and **Pull request reviews** for the [pull request follow-up](#pull-request-follow-up))
 
    GitHub sends a ping right away; it shows up in the logs as `webhook ping received`.
 
@@ -148,13 +148,37 @@ events: { renamed: false }          # default reply events (see config.example.y
 
 ### GitHub icons
 
-With `icons: github`, statuses show GitHub's own octicons (issue opened, closed, not planned, merged PR…) instead of standard emojis. They are custom emojis named `gh-issue-opened`, `gh-git-merge`… (images in `assets/emojis/`). At startup the bot creates those missing from the chat server, which needs custom emojis enabled and the bot allowed to create them. If any of them can be neither found nor created (no permission, kChat emoji quota reached: 13 are needed), every status keeps its standard emoji, with a warning in the logs; the next startup tries again.
+With `icons: github`, statuses show GitHub's own octicons (issue opened, closed, not planned, merged PR…) instead of standard emojis. They are custom emojis named `gh-issue-opened`, `gh-git-merge`… (images in `assets/emojis/`). At startup the bot creates those missing from the chat server, which needs custom emojis enabled and the bot allowed to create them. If any of them can be neither found nor created (no permission, kChat emoji quota reached: 16 are needed), every status keeps its standard emoji, with a warning in the logs; the next startup tries again.
 
 ### Issue statuses
 
 Open issues show their GitHub [issue status](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses) in the root post: Backlog, Todo, In progress or In review (`Open (in progress)`), each with its icon (Backlog, the default, keeps the usual open icon); issues without one stay `Open`. Status changes only update the root post, they post no reply: GitHub changes most of them on its own, on events the thread already reports (assignment, linked PR). Done, Not planned and Duplicate are close reasons, shown as before. Webhooks report changes right away (the `status_changed` action of the Issues event, already subscribed to); otherwise the reconcile refreshes every open issue. The three other status icons are drawn after GitHub's, they are not octicons.
 
 Switching icons edits every root post at the next startup, closed issues included (an edit, no notification). Replies already posted keep their old icons.
+
+### Pull request follow-up
+
+In channels where people announce their pull requests by hand, the bot can follow them up. Off by default; turn it on with:
+
+```yaml
+pullRequests:
+  channels: [desktop-prs]           # or { channel, kchatTeam, locale } objects
+  remindAfterDays: 5                # business days without progress before 🆙 (default 5)
+  cron: "0 9-17 * * 1-5"            # when reminders may be posted (default: hourly, office hours)
+  lookbackDays: 30                  # how far back the first scan reads (default 30)
+```
+
+- **Announcements**: any root post with a link `https://github.com/<owner>/<repo>/pull/<n>` (the first one counts), from anyone but the bot. The people it `@mentions` are taken as the reviewers asked. Edited announcements are reread, deleted ones forgotten. The bot must be a **member of the channel**, private or not, to read it and react.
+- **Reactions** on the announcement show where reviews stand: reviewed (comments only), changes requested or approved (one change request outweighs approvals; each reviewer counts by their last verdict), then merged or closed. With `icons: github` they are custom emojis (`gh-pr-reviewed`, `gh-pr-changes-requested`, `gh-pr-approved`, `gh-git-merge`, `gh-git-pull-request-closed`); with standard emojis 👀 ✏️ ✅ 🟣 🔴. The bot only removes its own reactions.
+- **🆙**: when the PR has waited `remindAfterDays` business days (weekends skipped), the bot replies 🆙 in the announcement's thread, mentioning whoever it waits on, then again every `remindAfterDays` while nothing moves:
+  - not reviewed yet: the people the announcement mentions, plus requested GitHub reviewers listed in `team`;
+  - reviewed: the author (their `team` name, or whoever announced the PR), to address comments or merge once approved;
+  - the author pushed, answered or requested a review since: the reviewers again.
+
+  Drafts, merged and closed PRs get no reminder; merged and closed ones are no longer followed.
+- Reactions are refreshed on the schedule and right away on `pull_request` webhooks, and on **Pull request reviews** webhooks if that event is ticked too. A restart only refreshes reactions: reminders wait for the schedule, so none is posted at night.
+
+The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR.
 
 ### Running without webhooks
 

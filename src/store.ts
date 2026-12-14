@@ -22,6 +22,42 @@ export interface ThreadRow {
   historyDone: boolean;
 }
 
+/** A pull request announced in a chat channel, followed up by the bot. */
+export interface PrPostRow {
+  postId: string;
+  channelId: string;
+  /** `owner/name`, lowercased. */
+  repo: string;
+  number: number;
+  /** kChat username of whoever announced it. */
+  poster: string;
+  /** kChat usernames mentioned in the announcement, the poster excluded. */
+  mentions: string[];
+  announcedAt: string;
+  /** Reactions the bot put on the announcement. */
+  reactions: string[];
+  /** When the bot last posted 🆙, if ever. */
+  remindedAt: string | null;
+  /** The PR was merged or closed: nothing more to follow. */
+  done: boolean;
+}
+
+interface PrPostRecord extends Omit<PrPostRow, "mentions" | "reactions" | "done"> {
+  mentions: string;
+  reactions: string;
+  done: 0 | 1;
+}
+
+const PR_POST_SELECT = `SELECT post_id AS postId, channel_id AS channelId, repo, number, poster, mentions,
+  announced_at AS announcedAt, reactions, reminded_at AS remindedAt, done FROM pr_posts`;
+
+const toPrPost = (r: PrPostRecord): PrPostRow => ({
+  ...r,
+  mentions: JSON.parse(r.mentions) as string[],
+  reactions: JSON.parse(r.reactions) as string[],
+  done: r.done === 1,
+});
+
 interface ThreadRecord extends Omit<ThreadRow, "snapshot" | "historyDone"> {
   snapshot: string;
   historyDone: 0 | 1;
@@ -74,6 +110,23 @@ export class Store {
       CREATE TABLE IF NOT EXISTS repo_sync (
         repo TEXT PRIMARY KEY,
         synced_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS pr_posts (
+        post_id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        poster TEXT NOT NULL,
+        mentions TEXT NOT NULL,
+        announced_at TEXT NOT NULL,
+        reactions TEXT NOT NULL DEFAULT '[]',
+        reminded_at TEXT,
+        done INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS pr_posts_by_pr ON pr_posts (repo, number);
+      CREATE TABLE IF NOT EXISTS chat_cursors (
+        channel_id TEXT PRIMARY KEY,
+        since INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS deliveries (
         id TEXT PRIMARY KEY,
@@ -136,6 +189,7 @@ export class Store {
       this.db.prepare(`UPDATE linked_prs SET pr_repo = ? WHERE pr_repo = ?`).run(key(to), key(from));
       this.db.prepare(`UPDATE posted SET repo = ? WHERE repo = ?`).run(key(to), key(from));
       this.db.prepare(`UPDATE repo_sync SET repo = ? WHERE repo = ?`).run(key(to), key(from));
+      this.db.prepare(`UPDATE pr_posts SET repo = ? WHERE repo = ?`).run(key(to), key(from));
     })();
   }
 
@@ -250,6 +304,74 @@ export class Store {
       )
       .run(...args, pr.title, pr.url, pr.state);
     return prev?.state ?? null;
+  }
+
+  /**
+   * Records an announcement, or updates it after an edit. Pointing it to another PR starts its
+   * follow-up over; the reactions already put are kept, to be corrected by the next sync.
+   */
+  upsertPrPost(p: Omit<PrPostRow, "reactions" | "remindedAt" | "done">): void {
+    const prev = this.prPost(p.postId);
+    const samePr = prev && prev.repo === key(p.repo) && prev.number === p.number;
+    this.db
+      .prepare(
+        `INSERT INTO pr_posts (post_id, channel_id, repo, number, poster, mentions, announced_at, reactions, reminded_at, done)
+         VALUES (@postId, @channelId, @repo, @number, @poster, @mentions, @announcedAt, @reactions, @remindedAt, @done)
+         ON CONFLICT (post_id) DO UPDATE SET repo = excluded.repo, number = excluded.number, poster = excluded.poster,
+           mentions = excluded.mentions, reminded_at = excluded.reminded_at, done = excluded.done`,
+      )
+      .run({
+        ...p,
+        repo: key(p.repo),
+        mentions: JSON.stringify(p.mentions),
+        reactions: JSON.stringify(prev?.reactions ?? []),
+        remindedAt: samePr ? prev.remindedAt : null,
+        done: samePr && prev.done ? 1 : 0,
+      });
+  }
+
+  prPost(postId: string): PrPostRow | null {
+    const row = this.db.prepare(`${PR_POST_SELECT} WHERE post_id = ?`).get(postId) as PrPostRecord | undefined;
+    return row ? toPrPost(row) : null;
+  }
+
+  /** Announcements of a channel still followed, oldest first. */
+  activePrPosts(channelId: string): PrPostRow[] {
+    return (
+      this.db.prepare(`${PR_POST_SELECT} WHERE channel_id = ? AND done = 0 ORDER BY announced_at`).all(channelId) as PrPostRecord[]
+    ).map(toPrPost);
+  }
+
+  /** Announcements of a pull request still followed, in any channel. */
+  prPostsOf(repo: string, number: number): PrPostRow[] {
+    return (
+      this.db.prepare(`${PR_POST_SELECT} WHERE repo = ? AND number = ? AND done = 0`).all(key(repo), number) as PrPostRecord[]
+    ).map(toPrPost);
+  }
+
+  updatePrPost(postId: string, changes: Partial<Pick<PrPostRow, "reactions" | "remindedAt" | "done">>): void {
+    const prev = this.prPost(postId);
+    if (!prev) return;
+    const next = { ...prev, ...changes };
+    this.db
+      .prepare(`UPDATE pr_posts SET reactions = ?, reminded_at = ?, done = ? WHERE post_id = ?`)
+      .run(JSON.stringify(next.reactions), next.remindedAt, next.done ? 1 : 0, postId);
+  }
+
+  deletePrPost(postId: string): void {
+    this.db.prepare(`DELETE FROM pr_posts WHERE post_id = ?`).run(postId);
+  }
+
+  /** Where the last scan of a channel stopped (epoch ms), or null before the first one. */
+  chatCursor(channelId: string): number | null {
+    const row = this.db.prepare(`SELECT since FROM chat_cursors WHERE channel_id = ?`).get(channelId) as { since: number } | undefined;
+    return row?.since ?? null;
+  }
+
+  setChatCursor(channelId: string, since: number): void {
+    this.db
+      .prepare(`INSERT INTO chat_cursors (channel_id, since) VALUES (?, ?) ON CONFLICT (channel_id) DO UPDATE SET since = excluded.since`)
+      .run(channelId, since);
   }
 
   /** Records a webhook delivery id; false if it was already seen. */

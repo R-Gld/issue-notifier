@@ -121,4 +121,60 @@ describe("KChat custom emojis", () => {
     expect(JSON.parse(form.get("emoji") as string)).toEqual({ name: "gh-trash", creator_id: "u1" });
     expect((form.get("image") as File).size).toBe(3);
   });
+
+  describe("pull request announcements", () => {
+    it("knows its own id and usernames, asking once each", async () => {
+      const { calls } = mockFetch(on("GET", "/users/me", { body: { id: "bot1" } }), on("GET", "/users/u2", { body: { username: "jane.doe" } }));
+      expect(await kchat.me()).toBe("bot1");
+      expect(await kchat.me()).toBe("bot1");
+      expect(await kchat.username("u2")).toBe("jane.doe");
+      expect(await kchat.username("u2")).toBe("jane.doe");
+      expect(calls).toHaveLength(2);
+    });
+
+    it("reads a channel's posts since a time", async () => {
+      const { calls } = mockFetch(
+        on("GET", "/channels/c1/posts?since=1000", {
+          body: {
+            order: ["p1", "p2"],
+            posts: {
+              p1: { id: "p1", user_id: "u1", root_id: "", message: "hi", type: "", create_at: 1, update_at: 2, delete_at: 0 },
+              p2: { id: "p2", user_id: "u1", create_at: 3, update_at: 3 },
+            },
+          },
+        }),
+        on("GET", "/channels/c2/posts", { body: { order: [] } }),
+      );
+      expect(await kchat.channelPosts("c1", 1000)).toEqual([
+        { id: "p1", userId: "u1", rootId: "", message: "hi", type: "", createAt: 1, updateAt: 2, deleteAt: 0 },
+        { id: "p2", userId: "u1", rootId: "", message: "", type: "", createAt: 3, updateAt: 3, deleteAt: 0 },
+      ]);
+      expect(await kchat.channelPosts("c2", 0)).toEqual([]);
+      expect(calls[0]!.url).toBe(`${URL_}/api/v4/channels/c1/posts?since=1000`);
+    });
+
+    it("adds and removes the bot's reactions", async () => {
+      const { calls } = mockFetch(
+        on("GET", "/users/me", { body: { id: "bot1" } }),
+        on("POST", "/reactions", { body: {} }),
+        on("DELETE", "/users/bot1/posts/p1/reactions/gh-pr-approved", { body: {} }),
+        on("DELETE", "/reactions/gone", { status: 404 }),
+      );
+      await kchat.addReaction("p1", "gh-pr-approved");
+      await kchat.removeReaction("p1", "gh-pr-approved");
+      await kchat.removeReaction("p1", "gone");
+      expect(calls[1]!.body).toEqual({ user_id: "bot1", post_id: "p1", emoji_name: "gh-pr-approved" });
+    });
+
+    it("reports a deleted post on reaction, and passes other errors", async () => {
+      mockFetch(
+        on("GET", "/users/me", { body: { id: "bot1" } }),
+        on("POST", "/reactions", (c) => ({ status: (c.body as { post_id: string }).post_id === "gone" ? 404 : 403 })),
+        on("DELETE", "/reactions/", { status: 403 }),
+      );
+      await expect(kchat.addReaction("gone", "x")).rejects.toBeInstanceOf(PostMissingError);
+      await expect(kchat.addReaction("p1", "x")).rejects.toBeInstanceOf(HttpError);
+      await expect(kchat.removeReaction("p1", "x")).rejects.toBeInstanceOf(HttpError);
+    });
+  });
 });

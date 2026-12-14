@@ -23,6 +23,24 @@ describe("config", () => {
     expect(findRepo(config, "acme/unknown")).toBeUndefined();
   });
 
+  it("follows pull request channels only when configured, with defaults", () => {
+    expect(testConfig().pullRequests).toBeNull();
+    const config = testConfig({
+      pullRequests: { channels: ["desktop-prs", { channel: "hw-prs", kchatTeam: "hardware", locale: "en" }], remindAfterDays: 3 },
+    });
+    expect(config.pullRequests).toEqual({
+      channels: [
+        { kchatTeam: "acme", channel: "desktop-prs", locale: "fr" },
+        { kchatTeam: "hardware", channel: "hw-prs", locale: "en" },
+      ],
+      remindAfterDays: 3,
+      cron: "0 9-17 * * 1-5",
+      lookbackDays: 30,
+    });
+    expect(() => testConfig({ pullRequests: { channels: [] } })).toThrow();
+    expect(() => testConfig({ pullRequests: { channels: ["x"], remindAfterDays: 0.5 } })).toThrow();
+  });
+
   it("uses GitHub's icons unless told otherwise", () => {
     expect(testConfig().icons).toBe("github");
     expect(testConfig({ icons: "emoji" }).icons).toBe("emoji");

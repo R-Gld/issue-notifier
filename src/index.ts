@@ -5,6 +5,7 @@ import { resolveIcons } from "./icons.ts";
 import { KChat } from "./kchat.ts";
 import { log } from "./log.ts";
 import { Notifier } from "./notifier.ts";
+import { PrFollowUp } from "./prs.ts";
 import { createApp } from "./server.ts";
 import { Store } from "./store.ts";
 
@@ -17,7 +18,8 @@ const github = new GitHub(
   config.github.token,
 );
 const icons = await resolveIcons(config.icons, kchat);
-const notifier = new Notifier(config, store, kchat, github, { icons });
+const prs = config.pullRequests ? new PrFollowUp(config, store, kchat, github, { icons }) : undefined;
+const notifier = new Notifier(config, store, kchat, github, { icons, prs });
 await notifier.resolveRepos();
 
 // Fail fast on a wrong team/channel or token.
@@ -48,9 +50,20 @@ const cron = new Cron(config.reconcile.cron, { timezone: config.reconcile.timezo
 });
 log.info("reconcile scheduled", { cron: config.reconcile.cron, timezone: config.reconcile.timezone, next: cron.nextRun() });
 
+// Startup only refreshes reactions: reminders wait for the schedule (office hours by default).
+let prCron: Cron | undefined;
+if (prs && config.pullRequests) {
+  void notifier.enqueue("startup pull request follow-up", () => prs.sweep({ remind: false }));
+  prCron = new Cron(config.pullRequests.cron, { timezone: config.reconcile.timezone }, () => {
+    void notifier.enqueue("pull request follow-up", () => prs.sweep({ remind: true }));
+  });
+  log.info("pull request follow-up scheduled", { cron: config.pullRequests.cron, next: prCron.nextRun() });
+}
+
 function shutdown(signal: string) {
   log.info("shutting down", { signal });
   cron.stop();
+  prCron?.stop();
   server.close(() => {
     store.close();
     process.exit(0);

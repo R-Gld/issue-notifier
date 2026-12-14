@@ -1,0 +1,227 @@
+import type { Config, PrChannelConfig } from "./config.ts";
+import type { GitHubApi, PrActivity } from "./github.ts";
+import { messages, type PrWait } from "./i18n.ts";
+import { EMOJI_ICONS, reactionName, type Icons } from "./icons.ts";
+import { PostMissingError, type Chat, type ChatPost } from "./kchat.ts";
+import { log } from "./log.ts";
+import type { PrPostRow, Store } from "./store.ts";
+
+const PR_LINK = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i;
+/** `@name` mentions; the lookbehind skips e-mail addresses. */
+const MENTION = /(?<![\w@])@([a-z0-9][a-z0-9._-]*)/gi;
+const BROADCAST = new Set(["all", "channel", "here"]);
+const DAY_MS = 86_400_000;
+
+/** The pull request an announcement is about (its first GitHub PR link), and who it asks. */
+export function parseAnnouncement(message: string): { repo: string; number: number; mentions: string[] } | null {
+  const link = PR_LINK.exec(message);
+  if (!link) return null;
+  const mentions = new Set<string>();
+  for (const m of message.matchAll(MENTION)) {
+    const name = m[1]!.replace(/[.-]+$/, "").toLowerCase();
+    if (!BROADCAST.has(name)) mentions.add(name);
+  }
+  return { repo: link[1]!.toLowerCase(), number: Number(link[2]), mentions: [...mentions] };
+}
+
+export type Verdict = "approved" | "changes_requested" | "commented";
+
+/**
+ * Where the reviews stand. Each reviewer counts by their last approval or change request (a later
+ * comment does not undo it; a dismissal does): one change request outweighs any approval.
+ */
+export function verdict(reviews: PrActivity["reviews"]): Verdict | null {
+  const latest = new Map<string, Verdict | null>();
+  let commented = false;
+  for (const r of reviews) {
+    const who = r.user.toLowerCase();
+    if (r.state === "commented") commented = true;
+    else latest.set(who, r.state === "dismissed" ? null : r.state);
+  }
+  const states = [...latest.values()];
+  if (states.includes("changes_requested")) return "changes_requested";
+  if (states.includes("approved")) return "approved";
+  return commented ? "commented" : null;
+}
+
+export interface Turn {
+  wait: PrWait;
+  /** Whom it waits on. */
+  on: "reviewers" | "author";
+  /** Since when nothing moved. */
+  since: string;
+}
+
+/**
+ * Who the pull request waits on: reviewers until someone reviews, then the author until they
+ * push, answer or ask again, then reviewers… Null when nobody is expected to act (draft, merged…).
+ */
+export function turn(pr: PrActivity, announcedAt: string): Turn | null {
+  if (pr.state !== "open" || pr.draft) return null;
+  const lastReview = pr.reviews.at(-1)?.at;
+  if (!lastReview) return { wait: "review", on: "reviewers", since: announcedAt };
+  if (pr.authorActiveAt && pr.authorActiveAt > lastReview) return { wait: "rereview", on: "reviewers", since: pr.authorActiveAt };
+  return { wait: verdict(pr.reviews) === "approved" ? "merge" : "changes", on: "author", since: lastReview };
+}
+
+/** `from` plus `days` business days: each day landing on a weekend (in `timezone`) does not count. */
+export function addBusinessDays(from: string, days: number, timezone: string): Date {
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: timezone });
+  let t = Date.parse(from);
+  for (let left = days; left > 0; ) {
+    t += DAY_MS;
+    if (!["Sat", "Sun"].includes(weekday.format(t))) left--;
+  }
+  return new Date(t);
+}
+
+/** Reactions an announcement should carry: where the reviews stand, then merged or closed. */
+export function desiredReactions(pr: PrActivity, icons: Icons): string[] {
+  const out: string[] = [];
+  const v = verdict(pr.reviews);
+  if (v) out.push(icons[v === "approved" ? "reviewApproved" : v === "changes_requested" ? "reviewChangesRequested" : "reviewCommented"]);
+  if (pr.state !== "open") out.push(icons[pr.state === "merged" ? "prMerged" : "prClosed"]);
+  return out.map(reactionName);
+}
+
+/**
+ * Follows up the pull requests people announce in chat channels: reactions on the announcement
+ * show where reviews stand, and 🆙 in its thread pings whoever the PR has been waiting on for too long.
+ */
+export class PrFollowUp {
+  private readonly icons: Icons;
+  private readonly now: () => Date;
+
+  constructor(
+    private readonly config: Config,
+    private readonly store: Store,
+    private readonly chat: Chat,
+    private readonly github: GitHubApi,
+    opts: { icons?: Icons; now?: () => Date } = {},
+  ) {
+    this.icons = opts.icons ?? EMOJI_ICONS;
+    this.now = opts.now ?? (() => new Date());
+  }
+
+  /**
+   * Reads new announcements of every channel, then syncs each followed PR. Reminders are only
+   * posted when `remind` is set, i.e. on the schedule, never at a restart in the middle of the night.
+   */
+  async sweep(opts: { remind: boolean }): Promise<void> {
+    for (const channel of this.config.pullRequests?.channels ?? []) {
+      try {
+        const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
+        await this.scan(channelId);
+        const posts = this.store.activePrPosts(channelId);
+        for (const post of posts) await this.sync(channel, post, opts.remind);
+        log.info("pull requests followed up", { channel: channel.channel, followed: posts.length });
+      } catch (err) {
+        log.error("pull request follow-up failed: the bot must be a member of the channel", { channel: channel.channel, err });
+      }
+    }
+  }
+
+  /** Refreshes the reactions of a pull request's announcements, after a webhook about it. */
+  async refresh(repo: string, number: number): Promise<void> {
+    for (const post of this.store.prPostsOf(repo, number)) {
+      const channel = await this.channelOf(post.channelId);
+      if (channel) await this.sync(channel, post, false);
+    }
+  }
+
+  private async channelOf(channelId: string): Promise<PrChannelConfig | undefined> {
+    for (const c of this.config.pullRequests?.channels ?? [])
+      if ((await this.chat.resolveChannel(c.kchatTeam, c.channel)) === channelId) return c;
+    return undefined;
+  }
+
+  /** Records the announcements posted, edited or deleted since the previous scan. */
+  private async scan(channelId: string): Promise<void> {
+    const lookback = this.config.pullRequests!.lookbackDays * DAY_MS;
+    const since = this.store.chatCursor(channelId) ?? this.now().getTime() - lookback;
+    const posts = await this.chat.channelPosts(channelId, since);
+    const me = await this.chat.me();
+    let cursor = since;
+    for (const post of posts.sort((a, b) => a.createAt - b.createAt)) {
+      cursor = Math.max(cursor, post.updateAt, post.deleteAt);
+      if (post.rootId || post.type || post.userId === me) continue;
+      await this.record(channelId, post);
+    }
+    this.store.setChatCursor(channelId, cursor);
+  }
+
+  private async record(channelId: string, post: ChatPost): Promise<void> {
+    const parsed = post.deleteAt ? null : parseAnnouncement(post.message);
+    if (!parsed) {
+      if (this.store.prPost(post.id)) this.store.deletePrPost(post.id);
+      return;
+    }
+    const poster = (await this.chat.username(post.userId)).toLowerCase();
+    this.store.upsertPrPost({
+      postId: post.id,
+      channelId,
+      repo: parsed.repo,
+      number: parsed.number,
+      poster,
+      mentions: parsed.mentions.filter((m) => m !== poster),
+      announcedAt: new Date(post.createAt).toISOString(),
+    });
+  }
+
+  /** Puts the right reactions on an announcement, then posts 🆙 if the PR waits for too long. */
+  private async sync(channel: PrChannelConfig, post: PrPostRow, remind: boolean): Promise<void> {
+    const at = { channel: channel.channel, pr: `${post.repo}#${post.number}`, postId: post.postId };
+    try {
+      const pr = await this.github.pullRequestActivity(post.repo, post.number);
+      if (!pr) {
+        log.warn("announced pull request not found on GitHub, no longer followed", at);
+        return this.store.updatePrPost(post.postId, { done: true });
+      }
+      const reactions = await this.react(post, desiredReactions(pr, this.icons));
+      this.store.updatePrPost(post.postId, { reactions, done: pr.state !== "open" });
+      if (remind) await this.remind(channel, post, pr);
+    } catch (err) {
+      if (err instanceof PostMissingError) {
+        log.info("pull request announcement deleted, no longer followed", at);
+        return this.store.deletePrPost(post.postId);
+      }
+      log.error("pull request sync failed", { ...at, err });
+    }
+  }
+
+  /** Adds the missing reactions and removes the bot's outdated ones; returns those now present. */
+  private async react(post: PrPostRow, wanted: string[]): Promise<string[]> {
+    for (const r of wanted) if (!post.reactions.includes(r)) await this.chat.addReaction(post.postId, r);
+    for (const r of post.reactions) if (!wanted.includes(r)) await this.chat.removeReaction(post.postId, r);
+    return wanted;
+  }
+
+  private async remind(channel: PrChannelConfig, post: PrPostRow, pr: PrActivity): Promise<void> {
+    const t = turn(pr, post.announcedAt);
+    if (!t) return;
+    const from = post.remindedAt && post.remindedAt > t.since ? post.remindedAt : t.since;
+    const { remindAfterDays } = this.config.pullRequests!;
+    if (this.now() < addBusinessDays(from, remindAfterDays, this.config.reconcile.timezone)) return;
+    const message = messages(channel.locale, this.icons).prReminder(t.wait, this.mentions(t, post, pr).map((m) => `@${m}`).join(" "));
+    await this.chat.createPost(post.channelId, message, post.postId);
+    this.store.updatePrPost(post.postId, { remindedAt: this.now().toISOString() });
+    log.info("pull request reminder posted", { channel: channel.channel, pr: `${post.repo}#${post.number}`, wait: t.wait });
+  }
+
+  /**
+   * kChat usernames to ping. Reviewers: those the announcement asked, plus the GitHub reviewers
+   * known to the team. Author: their kChat name from the team, or whoever announced the PR.
+   */
+  private mentions(t: Turn, post: PrPostRow, pr: PrActivity): string[] {
+    const kchat = (login: string) => this.config.team.get(login.toLowerCase())?.toLowerCase();
+    const author = kchat(pr.author) ?? post.poster;
+    if (t.on === "author") return [author];
+    const out = new Set(post.mentions);
+    for (const login of [...pr.requestedReviewers, ...pr.reviews.map((r) => r.user)]) {
+      const name = kchat(login);
+      if (name) out.add(name);
+    }
+    out.delete(author);
+    return [...out];
+  }
+}

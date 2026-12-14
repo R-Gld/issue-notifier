@@ -3,6 +3,20 @@ import { fetchJson, HttpError } from "./http.ts";
 /** The root post a reply or edit targets no longer exists. */
 export class PostMissingError extends Error {}
 
+/** A post read from a channel. Times are epoch milliseconds; `deleteAt` is 0 for live posts. */
+export interface ChatPost {
+  id: string;
+  userId: string;
+  /** Empty for a root post. */
+  rootId: string;
+  message: string;
+  /** Non-empty for system messages (joins, header changes…). */
+  type: string;
+  createAt: number;
+  updateAt: number;
+  deleteAt: number;
+}
+
 export interface Chat {
   /** Channel id from team and channel names. */
   resolveChannel(team: string, channel: string): Promise<string>;
@@ -17,11 +31,34 @@ export interface Chat {
   emojiExists(name: string): Promise<boolean>;
   /** Creates a custom emoji from a PNG image. */
   createEmoji(name: string, png: Uint8Array<ArrayBuffer>): Promise<void>;
+  /** The bot's own user id. */
+  me(): Promise<string>;
+  /** Username of a user id. */
+  username(userId: string): Promise<string>;
+  /** Posts of a channel created, edited or deleted since `since` (epoch ms), replies included. */
+  channelPosts(channelId: string, since: number): Promise<ChatPost[]>;
+  /** Reacts to a post as the bot. Throws PostMissingError when the post was deleted. */
+  addReaction(postId: string, emoji: string): Promise<void>;
+  /** Removes one of the bot's reactions; one already gone is not an error. */
+  removeReaction(postId: string, emoji: string): Promise<void>;
+}
+
+interface MmPost {
+  id: string;
+  user_id: string;
+  root_id: string;
+  message: string;
+  type: string;
+  create_at: number;
+  update_at: number;
+  delete_at: number;
 }
 
 /** Minimal kChat (Mattermost API v4) client acting as the bot account. */
 export class KChat implements Chat {
   private readonly channels = new Map<string, string>();
+  private readonly usernames = new Map<string, string>();
+  private myId?: string;
 
   constructor(private readonly opts: { url: string; token: string }) {}
 
@@ -97,11 +134,59 @@ export class KChat implements Chat {
     }
   }
 
+  async me(): Promise<string> {
+    this.myId ??= (await this.request<{ id: string }>("GET", "/users/me")).id;
+    return this.myId;
+  }
+
+  async username(userId: string): Promise<string> {
+    let name = this.usernames.get(userId);
+    if (!name) {
+      name = (await this.request<{ username: string }>("GET", `/users/${encodeURIComponent(userId)}`)).username;
+      this.usernames.set(userId, name);
+    }
+    return name;
+  }
+
+  async channelPosts(channelId: string, since: number): Promise<ChatPost[]> {
+    const res = await this.request<{ order: string[]; posts: Record<string, MmPost> }>(
+      "GET",
+      `/channels/${encodeURIComponent(channelId)}/posts?since=${since}`,
+    );
+    return Object.values(res.posts ?? {}).map((p) => ({
+      id: p.id,
+      userId: p.user_id,
+      rootId: p.root_id ?? "",
+      message: p.message ?? "",
+      type: p.type ?? "",
+      createAt: p.create_at,
+      updateAt: p.update_at,
+      deleteAt: p.delete_at ?? 0,
+    }));
+  }
+
+  async addReaction(postId: string, emoji: string): Promise<void> {
+    try {
+      await this.request("POST", "/reactions", { user_id: await this.me(), post_id: postId, emoji_name: emoji });
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) throw new PostMissingError(postId);
+      throw err;
+    }
+  }
+
+  async removeReaction(postId: string, emoji: string): Promise<void> {
+    try {
+      await this.request("DELETE", `/users/${await this.me()}/posts/${postId}/reactions/${encodeURIComponent(emoji)}`);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) return;
+      throw err;
+    }
+  }
+
   /** Created in the bot's name, which needs the permission to create emojis. */
   async createEmoji(name: string, png: Uint8Array<ArrayBuffer>): Promise<void> {
-    const me = await this.request<{ id: string }>("GET", "/users/me");
     const form = new FormData();
-    form.append("emoji", JSON.stringify({ name, creator_id: me.id }));
+    form.append("emoji", JSON.stringify({ name, creator_id: await this.me() }));
     form.append("image", new Blob([png], { type: "image/png" }), `${name}.png`);
     // No Content-Type: fetch sets the multipart boundary.
     await fetchJson(`${this.opts.url}/api/v4/emoji`, {

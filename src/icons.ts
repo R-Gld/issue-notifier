@@ -5,7 +5,7 @@ import { log } from "./log.ts";
 export const ICON_SETS = ["github", "emoji"] as const;
 export type IconSetName = (typeof ICON_SETS)[number];
 
-/** Status icons, the ones GitHub draws with an octicon. */
+/** Status icons, the ones GitHub draws with an octicon, and the reactions on announced PRs. */
 export interface Icons {
   issueOpened: string;
   statusBacklog: string;
@@ -22,6 +22,9 @@ export interface Icons {
   prLinked: string;
   prMerged: string;
   prClosed: string;
+  reviewCommented: string;
+  reviewChangesRequested: string;
+  reviewApproved: string;
 }
 
 export const EMOJI_ICONS: Icons = {
@@ -40,7 +43,24 @@ export const EMOJI_ICONS: Icons = {
   prLinked: "🔀",
   prMerged: "🟣",
   prClosed: "🔴",
+  reviewCommented: "👀",
+  reviewChangesRequested: "✏️",
+  reviewApproved: "✅",
 };
+
+/** kChat names of the standard emojis above that can be a reaction. */
+const REACTION_NAMES: Record<string, string> = {
+  "👀": "eyes",
+  "✏️": "pencil2",
+  "✅": "white_check_mark",
+  "🟣": "purple_circle",
+  "🔴": "red_circle",
+};
+
+/** The reaction name of an icon: `:name:` for custom emojis, a standard emoji's kChat name otherwise. */
+export function reactionName(icon: string): string {
+  return /^:[\w-]+:$/.test(icon) ? icon.slice(1, -1) : REACTION_NAMES[icon]!;
+}
 
 /**
  * Custom emoji names of the GitHub octicons, created at startup from `assets/emojis/<name>.png`.
@@ -62,6 +82,9 @@ export const GITHUB_EMOJIS: Record<keyof Icons, string> = {
   prLinked: "gh-git-pull-request",
   prMerged: "gh-git-merge",
   prClosed: "gh-git-pull-request-closed",
+  reviewCommented: "gh-pr-reviewed",
+  reviewChangesRequested: "gh-pr-changes-requested",
+  reviewApproved: "gh-pr-approved",
 };
 
 const readImage = (name: string): Uint8Array<ArrayBuffer> => readFileSync(new URL(`../assets/emojis/${name}.png`, import.meta.url));

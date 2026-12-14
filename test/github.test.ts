@@ -259,4 +259,64 @@ describe("GitHub polling helpers", () => {
     expect(await gh.pullRequestPeople(REPO, 7)).toEqual({ author: "pr-author", closedBy: "alice-dev" });
     expect(await gh.pullRequestPeople(REPO, 8)).toEqual({ author: "pr-author", closedBy: null });
   });
+
+  describe("pullRequestActivity", () => {
+    const gh = new GitHub(() => [REPO]);
+    const pr = (extra: Record<string, unknown> = {}) => ({
+      state: "open",
+      merged_at: null,
+      draft: false,
+      user: actor("Pr-Author"),
+      requested_reviewers: [actor("alice-dev"), actor("copilot", "Bot")],
+      ...extra,
+    });
+
+    it("sorts reviews out from the author's activity", async () => {
+      mockFetch(
+        on("GET", "/pulls/5", { body: pr() }),
+        on("GET", "/issues/5/timeline", {
+          body: [
+            { event: "committed", committer: { date: "2026-12-01T09:00:00Z" } },
+            { event: "reviewed", user: actor("rob-dev"), state: "CHANGES_REQUESTED", submitted_at: "2026-12-02T09:00:00Z" },
+            { event: "reviewed", user: actor("alice-dev"), state: "commented", submitted_at: "2026-12-01T12:00:00Z" },
+            { event: "reviewed", user: actor("pr-author"), state: "commented", submitted_at: "2026-12-03T09:00:00Z" },
+            { event: "reviewed", user: actor("copilot", "Bot"), state: "commented", submitted_at: "2026-12-04T09:00:00Z" },
+            { event: "reviewed", user: actor("rob-dev"), state: "approved" },
+            { event: "commented", user: actor("rob-dev"), created_at: "2026-12-05T09:00:00Z" },
+            { event: "commented", user: actor("pr-author"), created_at: "2026-12-02T10:00:00Z" },
+            { event: "review_requested", actor: actor("pr-author"), created_at: "2026-12-01T08:00:00Z" },
+            { event: "head_ref_force_pushed", actor: actor("pr-author"), created_at: "2026-12-02T11:00:00Z" },
+            { event: "labeled", actor: actor("pr-author"), created_at: "2026-12-09T09:00:00Z" },
+          ],
+        }),
+      );
+      expect(await gh.pullRequestActivity(REPO, 5)).toEqual({
+        state: "open",
+        draft: false,
+        author: "Pr-Author",
+        requestedReviewers: ["alice-dev"],
+        reviews: [
+          { user: "alice-dev", state: "commented", at: "2026-12-01T12:00:00Z" },
+          { user: "rob-dev", state: "changes_requested", at: "2026-12-02T09:00:00Z" },
+        ],
+        authorActiveAt: "2026-12-03T09:00:00Z",
+      });
+    });
+
+    it("tells merged, closed and draft pull requests, and missing ones", async () => {
+      mockFetch(
+        on("GET", "/pulls/6", { body: pr({ state: "closed", merged_at: "2026-12-01T00:00:00Z", requested_reviewers: undefined }) }),
+        on("GET", "/pulls/7", { body: pr({ state: "closed", draft: undefined }) }),
+        on("GET", "/pulls/8", { body: pr({ draft: true }) }),
+        on("GET", "/pulls/9", { status: 404 }),
+        on("GET", "/pulls/10", { status: 403 }),
+        on("GET", "/timeline", { body: [{ event: "ready_for_review", actor: actor("pr-author") }] }),
+      );
+      expect(await gh.pullRequestActivity(REPO, 6)).toMatchObject({ state: "merged", requestedReviewers: [], authorActiveAt: null });
+      expect(await gh.pullRequestActivity(REPO, 7)).toMatchObject({ state: "closed", draft: false });
+      expect(await gh.pullRequestActivity(REPO, 8)).toMatchObject({ state: "open", draft: true });
+      expect(await gh.pullRequestActivity(REPO, 9)).toBeNull();
+      await expect(gh.pullRequestActivity(REPO, 10)).rejects.toThrow();
+    });
+  });
 });

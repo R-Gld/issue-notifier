@@ -1,4 +1,4 @@
-import { isBot, toSnapshot, type GhIssue, type HistoryEvent, type IssueSnapshot, type LinkedPr } from "./domain.ts";
+import { isBot, toSnapshot, type GhIssue, type HistoryEvent, type IssueSnapshot, type LinkedPr, type PrState } from "./domain.ts";
 import { fetchJson, HttpError } from "./http.ts";
 
 export type IssueLookup =
@@ -6,6 +6,23 @@ export type IssueLookup =
   | { kind: "pull_request" }
   | { kind: "transferred" }
   | { kind: "deleted" };
+
+/** A review verdict, as GitHub's timeline names it. */
+export type ReviewState = "approved" | "changes_requested" | "commented" | "dismissed";
+
+/** What the follow-up of an announced pull request needs to know about it. */
+export interface PrActivity {
+  state: PrState;
+  draft: boolean;
+  /** GitHub login of the author. */
+  author: string;
+  /** Logins whose review is requested and still pending. */
+  requestedReviewers: string[];
+  /** Reviews by people other than the author, oldest first, bots excluded. */
+  reviews: Array<{ user: string; state: ReviewState; at: string }>;
+  /** The author's last push, comment, reply or review request; null if none. */
+  authorActiveAt: string | null;
+}
 
 export interface GitHubApi {
   /** Id and current name of a repository, following renames; null if it is missing or hidden. */
@@ -22,6 +39,8 @@ export interface GitHubApi {
   pullRequestPeople(repo: string, number: number): Promise<{ author: string; closedBy: string | null }>;
   /** Canonical issue of an issue closed as duplicate, if GitHub knows it. */
   duplicateOf(repo: string, number: number): Promise<number | null>;
+  /** State, reviews and author activity of a pull request; null if it is not one, or is gone. */
+  pullRequestActivity(repo: string, number: number): Promise<PrActivity | null>;
 }
 
 interface GhActor {
@@ -43,6 +62,11 @@ interface GhTimelineEvent {
   issue_type?: { name: string } | null;
   milestone?: { title: string } | null;
   state_reason?: string | null;
+  /** `reviewed` events: the verdict and when it was submitted. */
+  state?: string;
+  submitted_at?: string;
+  /** `committed` events carry no created_at. */
+  committer?: { date?: string };
   source?: {
     issue?: GhIssue & {
       repository?: { full_name: string };
@@ -209,6 +233,54 @@ export class GitHub implements GitHubApi {
       }
     }
     return out.sort((a, b) => a.at.localeCompare(b.at));
+  }
+
+  async pullRequestActivity(repo: string, number: number): Promise<PrActivity | null> {
+    let pr: { state: string; merged_at: string | null; draft?: boolean; user: GhActor; requested_reviewers?: GhActor[] };
+    try {
+      pr = await this.get(`/repos/${repo}/pulls/${number}`);
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 404 || err.status === 410)) return null;
+      throw err;
+    }
+    const author = pr.user.login.toLowerCase();
+    const reviews: PrActivity["reviews"] = [];
+    let authorActiveAt: string | null = null;
+    const authorActive = (at: string | undefined) => {
+      if (at && (!authorActiveAt || at > authorActiveAt)) authorActiveAt = at;
+    };
+    for (const e of await this.timeline(repo, number)) {
+      const who = e.event === "commented" || e.event === "reviewed" ? e.user : e.actor;
+      if (isBot(who)) continue;
+      const byAuthor = who?.login.toLowerCase() === author;
+      switch (e.event) {
+        case "committed":
+          authorActive(e.committer?.date);
+          break;
+        case "head_ref_force_pushed":
+        case "ready_for_review":
+          authorActive(e.created_at);
+          break;
+        case "commented":
+        case "review_requested":
+          if (byAuthor) authorActive(e.created_at);
+          break;
+        case "reviewed":
+          // The author's replies to review threads come as reviews of their own PR.
+          if (byAuthor) authorActive(e.submitted_at);
+          else if (who && e.submitted_at && e.state)
+            reviews.push({ user: who.login, state: e.state.toLowerCase() as ReviewState, at: e.submitted_at });
+          break;
+      }
+    }
+    return {
+      state: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open",
+      draft: !!pr.draft,
+      author: pr.user.login,
+      requestedReviewers: (pr.requested_reviewers ?? []).filter((u) => !isBot(u)).map((u) => u.login),
+      reviews: reviews.sort((a, b) => a.at.localeCompare(b.at)),
+      authorActiveAt,
+    };
   }
 
   async duplicateOf(repo: string, number: number): Promise<number | null> {

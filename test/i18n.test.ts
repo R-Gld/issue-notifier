@@ -13,10 +13,12 @@ function renderAll(m: Messages): string[] {
   out.push(m.status.openAs(null, "B"));
   for (const [key, v] of Object.entries(m)) {
     if (typeof v !== "function") continue;
+    if (key === "prReminder") continue;
     const args = key === "closedDuplicateOf" ? [7, "B"] : ["A", "B", "C"];
     out.push((v as (...a: unknown[]) => string)(...args));
   }
   out.push(m.transferred(null, "B"));
+  for (const wait of ["review", "rereview", "changes", "merge"] as const) out.push(m.prReminder(wait, "@b"), m.prReminder(wait, ""));
   return out;
 }
 
@@ -37,7 +39,8 @@ describe("translations", () => {
       for (const text of renderAll(m)) expect(text.trim()).not.toBe("");
       for (const [key, v] of Object.entries(m)) {
         if (typeof v !== "function") continue;
-        const args = key === "closedDuplicateOf" ? [7, "‹B›"] : ["‹A›", "‹B›", "‹C›"].slice(0, v.length);
+        const args =
+          key === "closedDuplicateOf" ? [7, "‹B›"] : key === "prReminder" ? ["review", "‹B›"] : ["‹A›", "‹B›", "‹C›"].slice(0, v.length);
         const text = (v as (...a: unknown[]) => string)(...args);
         for (const a of args) expect(text, `${locale}.${key}`).toContain(String(a));
       }

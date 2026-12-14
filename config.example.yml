@@ -64,3 +64,15 @@ comments:
 reconcile:
   cron: "0 6 * * *"
   timezone: Europe/Zurich
+
+# Follow-up of pull requests announced by hand in chat channels (off when absent): reactions show
+# where reviews stand, and 🆙 pings whoever a PR waits on. The bot must be a member of the channels.
+# pullRequests:
+#   channels:
+#     - desktop-prs
+#     # - channel: hardware-prs
+#     #   kchatTeam: other-team
+#     #   locale: fr
+#   remindAfterDays: 5        # business days without progress before 🆙
+#   cron: "0 9-17 * * 1-5"    # when reminders may be posted (timezone of the reconcile)
+#   lookbackDays: 30          # how far back the first scan reads announcements

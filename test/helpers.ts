@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { buildConfig, type Config } from "../src/config.ts";
 import type { GhIssue, HistoryEvent, IssueSnapshot, LinkedPr } from "../src/domain.ts";
-import type { GitHubApi, IssueLookup } from "../src/github.ts";
-import { PostMissingError, type Chat } from "../src/kchat.ts";
+import type { GitHubApi, IssueLookup, PrActivity } from "../src/github.ts";
+import { PostMissingError, type Chat, type ChatPost } from "../src/kchat.ts";
 
 export const REPO = "acme/widgets";
 export const OTHER_REPO = "acme/gadgets";
@@ -84,6 +84,52 @@ export class FakeChat implements Chat {
   async createEmoji(name: string, _png: Uint8Array<ArrayBuffer>): Promise<void> {
     if (this.denyEmojis) throw new Error("403 forbidden");
     this.emojis.add(name);
+  }
+
+  /** Users by id; the bot is `bot`. */
+  users = new Map<string, string>([["bot", "notifier-bot"]]);
+  /** Posts people wrote in channels, as `channelPosts` serves them. */
+  channelLog: Array<ChatPost & { channelId: string }> = [];
+  /** Reactions by post id. */
+  reactions = new Map<string, Set<string>>();
+  /** Fail reactions with this error, like a bot that is not a member of the channel. */
+  reactionError: Error | null = null;
+
+  async me(): Promise<string> {
+    return "bot";
+  }
+
+  async username(userId: string): Promise<string> {
+    return this.users.get(userId) ?? userId;
+  }
+
+  async channelPosts(channelId: string, since: number): Promise<ChatPost[]> {
+    return this.channelLog
+      .filter((p) => p.channelId === channelId && Math.max(p.updateAt, p.deleteAt) > since)
+      .map(({ channelId: _c, ...p }) => p);
+  }
+
+  /** A post written by someone in a channel. */
+  say(channelId: string, userId: string, message: string, at: number, extra: Partial<ChatPost> = {}): ChatPost {
+    const post = { id: `msg${this.channelLog.length + 1}`, userId, rootId: "", message, type: "", createAt: at, updateAt: at, deleteAt: 0, ...extra };
+    this.channelLog.push({ ...post, channelId });
+    this.posts.push({ id: post.id, channelId, message });
+    return post;
+  }
+
+  async addReaction(postId: string, emoji: string): Promise<void> {
+    if (this.reactionError) throw this.reactionError;
+    if (this.deleted.has(postId)) throw new PostMissingError(postId);
+    if (!this.reactions.has(postId)) this.reactions.set(postId, new Set());
+    this.reactions.get(postId)!.add(emoji);
+  }
+
+  async removeReaction(postId: string, emoji: string): Promise<void> {
+    this.reactions.get(postId)?.delete(emoji);
+  }
+
+  reactionsOf(postId: string): string[] {
+    return [...(this.reactions.get(postId) ?? [])];
   }
 
   /** Live root posts, optionally of one channel (`team/channel`). */
@@ -174,5 +220,12 @@ export class FakeGitHub implements GitHubApi {
 
   async duplicateOf(repo: string, number: number): Promise<number | null> {
     return this.repo(repo).duplicates.get(number) ?? null;
+  }
+
+  /** Pull request activity by `repo#number`; unlisted ones are not found. */
+  activity = new Map<string, PrActivity>();
+
+  async pullRequestActivity(repo: string, number: number): Promise<PrActivity | null> {
+    return this.activity.get(`${repo.toLowerCase()}#${number}`) ?? null;
   }
 }
