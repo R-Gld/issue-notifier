@@ -75,6 +75,7 @@ export interface Messages {
   prClosed: (pr: string, by: string) => string;
   /** Thread replies under a PR announcement, `by` being a rendered GitHub user. */
   prApprovedBy: (by: string) => string;
+  prAutoMergeBy: (by: string) => string;
   prMergedBy: (by: string) => string;
   prClosedBy: (by: string) => string;
   /** Answer to the PR status slash command, sent as a direct message. */
@@ -166,6 +167,7 @@ const en = (i: Icons): Messages => ({
     sent: "📬 Your pull request status is in your direct messages.",
     failed: "⚠️ Could not read the pull requests' status, try again in a moment.",
   },
+  prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge enabled by ${by}`,
   prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
   prClosedBy: (by) => `${i.prClosed} Closed without merge by ${by}`,
   prReminder: (wait, mentions) =>
@@ -246,6 +248,7 @@ const fr = (i: Icons): Messages => ({
     sent: "📬 L'état de tes PR t'attend en message privé.",
     failed: "⚠️ Impossible de lire l'état des PR, réessaie dans un instant.",
   },
+  prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge activé par ${by}`,
   prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,
   prClosedBy: (by) => `${i.prClosed} Fermée sans merge par ${by}`,
   prReminder: (wait, mentions) =>

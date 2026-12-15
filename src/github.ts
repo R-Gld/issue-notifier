@@ -27,6 +27,8 @@ export interface PrActivity {
   authorActiveAt: string | null;
   /** When the PR last left draft; null if it never was one. */
   readyAt: string | null;
+  /** Who turned auto-merge on last, and when, while it is still on; null otherwise. */
+  autoMerge: { by: string; at: string } | null;
   /** Who merged or closed the PR, and when; null while it is open (or unknown). */
   closed: { by: string; at: string } | null;
 }
@@ -257,6 +259,7 @@ export class GitHub implements GitHubApi {
     let readyAt: string | null = null;
     let merged: { by: string; at: string } | null = null;
     let closed: { by: string; at: string } | null = null;
+    let autoMerge: { by: string; at: string } | null = null;
     const authorActive = (at: string | undefined) => {
       if (at && (!authorActiveAt || at > authorActiveAt)) authorActiveAt = at;
     };
@@ -277,6 +280,15 @@ export class GitHub implements GitHubApi {
         case "commented":
         case "review_requested":
           if (byAuthor) authorActive(e.created_at);
+          break;
+        // One event per merge method.
+        case "auto_merge_enabled":
+        case "auto_squash_enabled":
+        case "auto_rebase_enabled":
+          if (who && e.created_at) autoMerge = { by: who.login, at: e.created_at };
+          break;
+        case "auto_merge_disabled":
+          autoMerge = null;
           break;
         case "merged":
         case "closed":
@@ -305,6 +317,7 @@ export class GitHub implements GitHubApi {
       reviews: reviews.sort((a, b) => a.at.localeCompare(b.at)),
       authorActiveAt,
       readyAt,
+      autoMerge,
       // A reopened PR's earlier closing no longer counts; once closed again, a later event replaces it.
       closed: state === "merged" ? merged : state === "closed" ? closed : null,
     };

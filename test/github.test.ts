@@ -307,8 +307,33 @@ describe("GitHub polling helpers", () => {
         ],
         authorActiveAt: "2026-12-03T09:00:00Z",
         readyAt: "2026-12-01T07:00:00Z",
+        autoMerge: null,
         closed: null,
       });
+    });
+
+    it("tells who turned auto-merge on, while it stays on", async () => {
+      const ev = (event: string, login: string, at: string) => ({ event, actor: actor(login), created_at: at });
+      const timelines: Record<string, object[]> = {
+        "31": [ev("auto_merge_enabled", "herve-er", "2026-12-14T14:39:44Z")],
+        // Real: rebase chosen, turned off, then merge chosen.
+        "32": [
+          ev("auto_rebase_enabled", "R-Gld", "2026-12-11T12:48:10Z"),
+          ev("auto_merge_disabled", "R-Gld", "2026-12-11T12:48:34Z"),
+          ev("auto_squash_enabled", "R-Gld", "2026-12-11T12:50:31Z"),
+        ],
+        "33": [ev("auto_merge_enabled", "herve-er", "2026-12-11T14:58:39Z"), ev("auto_merge_disabled", "herve-er", "2026-12-14T13:02:32Z")],
+        "34": [{ event: "auto_merge_enabled", actor: null, created_at: "2026-12-01T00:00:00Z" }, { ...ev("auto_merge_enabled", "copilot", "2026-12-02T00:00:00Z"), actor: actor("copilot", "Bot") }],
+      };
+      mockFetch(
+        on("GET", /\/pulls\/\d+$/, { body: pr() }),
+        on("GET", /\/issues\/(\d+)\/timeline/, (c) => ({ body: timelines[/issues\/(\d+)/.exec(c.url)![1]!] })),
+      );
+      const auto = async (n: number) => (await gh.pullRequestActivity(REPO, n))!.autoMerge;
+      expect(await auto(31)).toEqual({ by: "herve-er", at: "2026-12-14T14:39:44Z" });
+      expect(await auto(32)).toEqual({ by: "R-Gld", at: "2026-12-11T12:50:31Z" });
+      expect(await auto(33)).toBeNull();
+      expect(await auto(34)).toBeNull();
     });
 
     it("counts each kind of author activity on its own", async () => {
