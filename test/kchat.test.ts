@@ -153,6 +153,27 @@ describe("KChat custom emojis", () => {
       expect(calls[0]!.url).toBe(`${URL_}/api/v4/channels/c1/posts?since=1000`);
     });
 
+    it("reads on past the 100 posts kChat serves at once, from the last change", async () => {
+      // Like kChat: the first 100 posts changed since then, by change; `since` inclusive.
+      const all = Array.from({ length: 250 }, (_, i) => ({ id: `p${i}`, user_id: "u", create_at: i, update_at: 1000 + i, delete_at: i === 120 ? 5000 : 0 }));
+      const { calls } = mockFetch(
+        on("GET", "/channels/c1/posts", (c) => {
+          const since = Number(new URL(c.url).searchParams.get("since"));
+          const page = all
+            .filter((p) => Math.max(p.update_at, p.delete_at) >= since)
+            .sort((a, b) => Math.max(a.update_at, a.delete_at) - Math.max(b.update_at, b.delete_at))
+            .slice(0, 100);
+          return { body: { order: page.map((p) => p.id), posts: Object.fromEntries(page.map((p) => [p.id, p])) } };
+        }),
+      );
+      const posts = await kchat.channelPosts("c1", 0);
+      expect(posts.map((p) => p.id).sort()).toEqual(all.map((p) => p.id).sort());
+      expect(calls.map((c) => new URL(c.url).searchParams.get("since"))).toEqual(["0", "1099", "1199"]);
+      // A page full of posts changed at the same time ends the read rather than loop.
+      mockFetch(on("GET", "/channels/c2/posts", { body: { order: [], posts: Object.fromEntries(all.slice(0, 100).map((p) => [p.id, { ...p, update_at: 7 }])) } }));
+      expect(await kchat.channelPosts("c2", 7)).toHaveLength(100);
+    });
+
     it("adds and removes the bot's reactions", async () => {
       const { calls } = mockFetch(
         on("GET", "/users/me", { body: { id: "bot1" } }),
