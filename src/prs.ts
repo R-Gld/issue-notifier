@@ -272,6 +272,7 @@ export class PrFollowUp {
     const t = messages(channel.locale, this.icons);
     const bold = (login: string) => `**${login}**`;
     const events = pr.reviews.filter((r) => r.state === "approved").map((r) => ({ at: r.at, message: t.prApprovedBy(bold(r.user)) }));
+    if (pr.autoMerge) events.push({ at: pr.autoMerge.at, message: t.prAutoMergeBy(bold(pr.autoMerge.by)) });
     if (pr.closed) events.push({ at: pr.closed.at, message: (pr.state === "merged" ? t.prMergedBy : t.prClosedBy)(bold(pr.closed.by)) });
     for (const e of events.filter((e) => e.at > post.eventsAt!).sort((a, b) => a.at.localeCompare(b.at))) {
       await this.chat.createPost(post.channelId, e.message, post.postId);

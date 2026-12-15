@@ -18,6 +18,7 @@ const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
   reviews: [],
   authorActiveAt: null,
   readyAt: null,
+  autoMerge: null,
   closed: null,
   ...extra,
 });
@@ -777,6 +778,16 @@ describe("PrFollowUp, edge cases", () => {
       });
       await prs.sweep({ remind: false });
       expect(chat.replies(post.id)).toEqual(["🔴 Fermée sans merge par **rob-dev**"]);
+    });
+
+    it("posts auto-merge being turned on, once, between the approval and the merge", async () => {
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, { reviews: [approved("alice-dev", MONDAY + 1000)], autoMerge: { by: "rob-dev", at: at(MONDAY + 2000) } });
+      await prs.refresh(REPO, 1); // the webhook: the announcement is read then
+      await prs.refresh(REPO, 1);
+      setPr(1, { state: "merged", reviews: [approved("alice-dev", MONDAY + 1000)], autoMerge: { by: "rob-dev", at: at(MONDAY + 2000) }, closed: { by: "rob-dev", at: at(MONDAY + 3000) } });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **alice-dev**", "⏩ Auto-merge activé par **rob-dev**", "🟣 Mergée par **rob-dev**"]);
     });
 
     it("posts events in the order they happened", async () => {

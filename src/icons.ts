@@ -22,6 +22,7 @@ export interface Icons {
   prLinked: string;
   prMerged: string;
   prClosed: string;
+  prAutoMerge: string;
   reviewCommented: string;
   reviewChangesRequested: string;
   reviewApproved: string;
@@ -43,6 +44,7 @@ export const EMOJI_ICONS: Icons = {
   prLinked: "🔀",
   prMerged: "🟣",
   prClosed: "🔴",
+  prAutoMerge: "⏩",
   reviewCommented: "👀",
   reviewChangesRequested: "✏️",
   reviewApproved: "✅",
@@ -82,6 +84,7 @@ export const GITHUB_EMOJIS: Record<keyof Icons, string> = {
   prLinked: "gh-git-pull-request",
   prMerged: "gh-git-merge",
   prClosed: "gh-git-pull-request-closed",
+  prAutoMerge: "gh-auto-merge",
   // The team's own emoji, reused when it exists: no duplicate next to the ones people put.
   reviewCommented: "reviewed",
   reviewChangesRequested: "gh-pr-changes-requested",
