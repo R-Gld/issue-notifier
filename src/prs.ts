@@ -337,10 +337,13 @@ export class PrFollowUp {
         // The oldest announcement of the PR: kChat opens a permalink of its own host in the app.
         const thread = `${this.config.kchat.url}/${channel.kchatTeam}/pl/${post.postId}`;
         // The PR on its line, where it stands and its thread under it.
+        // On the reviewers' turn, who is to review: in a direct message, mentions notify no one.
+        const reviewers = now?.on === "reviewers" ? this.mentions(now, post, pr) : [];
+        const who = reviewers.length ? ` · 👥 ${reviewers.map((r) => `@${r}`).join(" ")}` : "";
         const describe = (state: string) =>
-          `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting} · ${threadIcon} [${t.thread}](${thread})`;
+          `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting}${who} · ${threadIcon} [${t.thread}](${thread})`;
         if (author === me) mine.push({ since, line: describe(t.state[now?.wait ?? "draft"]) });
-        else if (now?.on === "reviewers" && this.mentions(now, post, pr).includes(me)) toReview.push({ since, line: describe(t.state[now.wait]) });
+        else if (now && reviewers.includes(me)) toReview.push({ since, line: describe(t.state[now.wait]) });
       }
     }
     if (!toReview.length && !mine.length) return `${t.title}\n${t.allClear}`;

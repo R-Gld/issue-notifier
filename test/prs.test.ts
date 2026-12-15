@@ -873,6 +873,7 @@ describe("PrFollowUp, edge cases", () => {
     const plainStatus = async (p: PrFollowUp, user: string) =>
       (await p.status(user))
         .replace(/ · 💬 \[(le|the) thread\]\([^)]*\)/g, "")
+        .replace(/ · 👥( @[\w.-]+)+/g, "")
         .replace(/\n {2}- /g, " · ")
         .replace(/^- 🟢 /gm, "- ");
     const announce = (n: number, who: string, at: number, mentions = "") => chat.say(CHANNEL, who, `${PR(n)} ${mentions}`, at);
@@ -996,7 +997,7 @@ describe("PrFollowUp, edge cases", () => {
       setAs(1, { author: "rob-dev" });
       await prs.sweep({ remind: false });
       const line = (pr: string, thread: string) =>
-        `- ${pr} [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1\n  - 👀 en attente de review depuis 3 jours ouvrés · ${thread} [le thread](https://chat.example.com/acme/pl/${post.id})`;
+        `- ${pr} [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1\n  - 👀 en attente de review depuis 3 jours ouvrés · 👥 @jane.doe · ${thread} [le thread](https://chat.example.com/acme/pl/${post.id})`;
       expect(await prs.status("jane.doe")).toContain(`**À reviewer** (1)\n${line("🟢", "💬")}\n`);
       const custom = setup({ statusIcons: { pr: ":github_better:", thread: ":kchat-logo:" } });
       expect(await custom.status("jane.doe")).toContain(`**À reviewer** (1)\n${line(":github_better:", ":kchat-logo:")}\n`);
@@ -1015,6 +1016,27 @@ describe("PrFollowUp, edge cases", () => {
         throw new Error("403");
       };
       expect(await plainStatus(prs, "jane.doe")).toContain("**À reviewer** (1)\n- [Widgets#1]");
+    });
+
+    it("names who is to review on the reviewers' turn only", async () => {
+      prs = setup({}, { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev", "jane-gh": "jane.doe" } });
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      announce(2, "u-rob", MONDAY);
+      announce(3, "u-rob", MONDAY);
+      announce(4, "u-rob", MONDAY, "@alice.dev");
+      // Asked in the announcement and on GitHub, and having reviewed already; not the author, nor the unknown.
+      setAs(1, { author: "rob-dev", requestedReviewers: ["Alice-Dev", "stranger", "rob-dev"], reviews: [review("jane-gh", "commented", at(MONDAY))], authorActiveAt: at(MONDAY + DAY) });
+      setAs(2, { author: "rob-dev", reviews: [review("alice-dev", "changes_requested", at(MONDAY))] });
+      setAs(3, { author: "rob-dev" }); // nobody asked
+      setAs(4, { author: "rob-dev", draft: true });
+      await prs.sweep({ remind: false });
+      const status = await prs.status("rob.dev");
+      expect(status).toContain("- 🔁 nouvelles modifications en attente de review depuis 2 jours ouvrés · 👥 @jane.doe @alice.dev · 💬");
+      expect(status).toContain("- ✏️ commentaires de review à traiter depuis 3 jours ouvrés · 💬");
+      expect(status).toContain("- 👀 en attente de review depuis 3 jours ouvrés · 💬");
+      expect(status.match(/👥/g)).toHaveLength(1);
+      // Alice sees PR 1 to review, with the others asked.
+      expect(await prs.status("alice.dev")).toContain("**À reviewer** (1)\n- 🟢 [Widgets#1]");
     });
 
     it("sends the status as a direct message", async () => {
