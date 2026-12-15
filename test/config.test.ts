@@ -37,6 +37,7 @@ describe("config", () => {
       cron: "0 9-17 * * 1-5",
       lookbackDays: 30,
       statusIcons: {},
+      monthlyReport: true,
     });
     expect(() => testConfig({ pullRequests: { channels: [] } })).toThrow();
     expect(() => testConfig({ pullRequests: { channels: ["x"], remindAfterDays: 0.5 } })).toThrow();

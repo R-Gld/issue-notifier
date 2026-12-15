@@ -235,6 +235,8 @@ describe("PrFollowUp", () => {
     now = days(4);
     await prs.sweep({ remind: true });
     expect(chat.replies(post.id)).toHaveLength(2);
+    // Each counted for the monthly report.
+    expect(store.prReminderCount(CHANNEL, days(0).toISOString(), days(5).toISOString())).toBe(2);
   });
 
   it("only refreshes reactions when told not to remind", async () => {
@@ -991,7 +993,7 @@ describe("PrFollowUp, edge cases", () => {
       );
       expect(prs.statusCommand("u-jane", "jane.doe", "", "/pr")).toBe("📬 Your pull request status is in your direct messages.");
       expect(new PrFollowUp(testConfig(), store, chat, github).statusCommand("u-jane", "jane.doe", "?", "/pr")).toBe(
-        "Usage: `/pr` for your pull requests, `/pr @someone` for theirs, `/pr team` for the whole team's.",
+        "Usage: `/pr` for your pull requests, `/pr @someone` for theirs, `/pr team` for the whole team's, `/pr stats` for your stats.",
       );
       expect(await plainStatus(new PrFollowUp(testConfig(), store, chat, github), "x")).toContain("Nothing to review");
     });
@@ -1116,7 +1118,7 @@ describe("PrFollowUp, edge cases", () => {
       for (const text of ["@rob.dev", " rob.dev "]) expect((await dm(text)).message).toMatch(/^#### 🔍 Les pull requests de @rob\.dev\n\n\*\*À reviewer\*\* \(0\)[^]*\*\*Les siennes\*\* \(1\)/);
       for (const text of ["équipe", "Team", "equipe", "all", "tous", "TOUS"]) expect((await dm(text)).message).toMatch(/^#### 🔍 Les pull requests de l'équipe/);
       expect(await dm("@nobody")).toEqual({ answer: "📬 L'état de tes PR t'attend en message privé.", message: "⚠️ Personne ne s'appelle @nobody sur kChat." });
-      const usage = "Utilisation : `/desktop-pr-status` pour tes PR, `/desktop-pr-status @quelqu'un` pour les siennes, `/desktop-pr-status équipe` pour celles de toute l'équipe.";
+      const usage = "Utilisation : `/desktop-pr-status` pour tes PR, `/desktop-pr-status @quelqu'un` pour les siennes, `/desktop-pr-status équipe` pour celles de toute l'équipe, `/desktop-pr-status stats` pour tes stats.";
       for (const text of ["aide", "help", "@team", "two words", "@", "<script>", "@jane.doe @rob.dev"]) expect(await dm(text)).toEqual({ answer: usage, message: null });
     });
 
@@ -1164,6 +1166,119 @@ describe("PrFollowUp, edge cases", () => {
         throw new Error("kChat unavailable");
       };
       await prs.sendStatus("u-jane", "jane.doe");
+    });
+  });
+
+  describe("statistics", () => {
+    // Tuesday 1 December, the first business day of the month, 10:00 in Zurich.
+    const DEC_1 = Date.parse("2026-12-01T09:00:00Z");
+    const NOV_2 = Date.parse("2026-11-02T08:00:00Z"); // a Monday
+    const OCT_5 = Date.parse("2026-10-05T08:00:00Z"); // a Monday
+    const announce = (n: number, who: string, t: number) => chat.say(CHANNEL, who, PR(n), t);
+    const approved = (user: string, t: number) => review(user, "approved", at(t));
+    const reportsIn = (channel: string) => chat.posts.filter((p) => p.channelId === channel && p.message.startsWith("#### 📊"));
+
+    beforeEach(() => {
+      now = new Date(DEC_1);
+      // October: one PR, reviewed after a day, merged after two.
+      announce(1, "u-rob", OCT_5);
+      setPr(1, { state: "merged", reviews: [approved("alice-dev", OCT_5 + DAY)], closed: { by: "rob-dev", at: at(OCT_5 + 2 * DAY) } });
+      // November: two merged, one closed, one still open.
+      announce(2, "u-rob", NOV_2);
+      setPr(2, { state: "merged", reviews: [review("alice-dev", "commented", at(NOV_2 + DAY / 4)), approved("alice-dev", NOV_2 + DAY / 2)], closed: { by: "rob-dev", at: at(NOV_2 + DAY) } });
+      announce(3, "u-jane", NOV_2);
+      setPr(3, { author: "jane-gh", state: "merged", reviews: [approved("rob-dev", NOV_2 + 2 * DAY)], closed: { by: "jane-gh", at: at(NOV_2 + 3 * DAY) } });
+      announce(4, "u-rob", NOV_2);
+      setPr(4, { state: "closed", closed: { by: "rob-dev", at: at(NOV_2 + DAY) } });
+      announce(5, "u-rob", NOV_2 + 7 * DAY);
+      setPr(5, {});
+      // Announced as a draft, ready (and reviewed) later.
+      announce(6, "u-rob", NOV_2);
+      setPr(6, { state: "merged", readyAt: at(NOV_2 + 2 * DAY), reviews: [approved("alice-dev", NOV_2 + 2 * DAY + DAY / 2)], closed: { by: "rob-dev", at: at(NOV_2 + 3 * DAY) } });
+      // Gone from GitHub: left out.
+      announce(7, "u-rob", NOV_2);
+      // A 🆙 in November, one in October.
+      store.addPrReminder("x", CHANNEL, at(NOV_2 + DAY));
+      store.addPrReminder("y", CHANNEL, at(OCT_5 + DAY));
+      store.addPrReminder("z", "other/channel", at(NOV_2 + DAY));
+    });
+
+    it("posts last month's report once, on the first business day from 9:00", async () => {
+      const prs = setup({ lookbackDays: 90 }, { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev", "jane-gh": "jane.doe" } });
+      await prs.sweep({ remind: false });
+      now = new Date(DEC_1 - 2 * 3_600_000); // 8:00
+      await prs.monthlyReport();
+      expect(reportsIn(CHANNEL)).toEqual([]);
+      now = new Date(DEC_1);
+      await prs.monthlyReport();
+      await prs.monthlyReport(); // a restart, or the next run
+      expect(reportsIn(CHANNEL).map((p) => p.message)).toEqual([
+        [
+          "#### 📊 Les pull requests en novembre",
+          "| | novembre | octobre |",
+          "|---|---|---|",
+          "| PR mergées | 3 ↑ | 1 |",
+          "| Fermées sans merge | 1 ↑ | 0 |",
+          "| Reviews faites | 4 ↑ | 1 |",
+          "| Première review (médiane) | 0,5 j ↓ | 1,0 j |",
+          "| Première review (cas lents) | 1,7 j ↑ | 1,0 j |",
+          "| Reviewées en moins d'un jour | 67 % ↑ | 0 % |",
+          "| Jusqu'au merge (médiane) | 1,0 j ↓ | 2,0 j |",
+          "| Jusqu'au merge (cas lents) | 2,6 j ↑ | 2,0 j |",
+          "| 🆙 postés | 1 = | 1 |",
+          "_Jours ouvrés, depuis l'annonce. Cas lents : une PR sur dix attend plus longtemps._",
+        ].join("\n"),
+      ]);
+      // The next day, or another day of the month: nothing.
+      chat.posts.length = 0;
+      store.unmarkPrReport(CHANNEL, "2026-11");
+      for (const t of [DEC_1 + DAY, Date.parse("2026-12-14T09:00:00Z")]) {
+        now = new Date(t);
+        await prs.monthlyReport();
+      }
+      expect(reportsIn(CHANNEL)).toEqual([]);
+    });
+
+    it("can be turned off, and tries again after a failure", async () => {
+      await setup({ monthlyReport: false }).monthlyReport();
+      expect(reportsIn(CHANNEL)).toEqual([]);
+      const prs = setup();
+      await prs.sweep({ remind: false });
+      const create = chat.createPost.bind(chat);
+      chat.createPost = async () => {
+        throw new Error("kChat unavailable");
+      };
+      await prs.monthlyReport();
+      chat.createPost = create;
+      await prs.monthlyReport();
+      expect(reportsIn(CHANNEL)).toHaveLength(1);
+      // A channel that cannot be resolved is skipped, and logged.
+      chat.resolveChannel = async () => {
+        throw new Error("no such channel");
+      };
+      store.unmarkPrReport(CHANNEL, "2026-11");
+      await prs.monthlyReport();
+      expect(reportsIn(CHANNEL)).toHaveLength(1);
+    });
+
+    it("writes the report in the channel's language, and says when nothing happened", async () => {
+      const prs = setup({ channels: [{ channel: "desktop-prs", locale: "en" }] });
+      await prs.monthlyReport(); // no sweep: nothing known
+      expect(reportsIn(CHANNEL).map((p) => p.message)).toEqual(["#### 📊 Pull requests in November\n_No announced pull request in that period._"]);
+    });
+
+    it("gives one's own statistics, this month against the last, on `stats`", async () => {
+      const prs = setup({ lookbackDays: 90 }, { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev", "jane-gh": "jane.doe" } });
+      await prs.sweep({ remind: false });
+      now = new Date("2026-11-20T10:00:00Z");
+      const mine = await prs.personalStats("Rob.Dev");
+      expect(mine).toContain("| Tes PR mergées | 2 ↑ | 1 |");
+      expect(mine).toContain("| Tes reviews | 1 ↑ | 0 |");
+      expect(mine).toContain("| Ta part des reviews de l'équipe | 25 % ↑ | 0 % |");
+      expect(mine).toMatch(/^#### 📊 Tes stats PR\n\| \| Ce mois-ci \| octobre \|/);
+      chat.users.set("u-rob", "rob.dev");
+      expect(prs.statusCommand("u-rob", "rob.dev", " Stats ", "/pr")).toBe("📬 L'état de tes PR t'attend en message privé.");
+      await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-rob", message: mine }));
     });
   });
 });

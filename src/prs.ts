@@ -4,6 +4,7 @@ import { messages, type PrWait } from "./i18n.ts";
 import { CUSTOM_EMOJIS, EMOJI_ICONS, ensureEmoji, reactionName, readImage, type Icons } from "./icons.ts";
 import { PostMissingError, type Chat, type ChatPost } from "./kchat.ts";
 import { log } from "./log.ts";
+import { isFirstBusinessDay, monthOf, personStats, renderPersonStats, renderTeamStats, teamStats, zonedDate, zonedMidnight, type PrFacts } from "./prstats.ts";
 import { plain } from "./render.ts";
 import type { PrPostRow, Store } from "./store.ts";
 
@@ -346,6 +347,7 @@ export class PrFollowUp {
     const message = messages(channel.locale, this.icons).prReminder(t.wait, this.mentions(t, post, pr).map((m) => `@${m}`).join(" "));
     await this.chat.createPost(post.channelId, message, post.postId);
     this.store.updatePrPost(post.postId, { remindedAt: this.now().toISOString() });
+    this.store.addPrReminder(post.postId, post.channelId, this.now().toISOString());
     log.info("pull request reminder posted", { channel: channel.channel, pr: `${post.repo}#${post.number}`, wait: t.wait });
   }
 
@@ -450,11 +452,99 @@ export class PrFollowUp {
     const arg = text.trim().toLowerCase();
     const target = /^@?([a-z0-9._-]+)$/.exec(arg)?.[1];
     if (!arg || target === username.toLowerCase()) void this.sendStatus(userId, username);
+    else if (arg === "stats") void this.sendStatus(userId, username, () => this.personalStats(username));
     else if (TEAM_WORDS.has(arg)) void this.sendStatus(userId, username, () => this.teamStatus());
     else if (target && !TEAM_WORDS.has(target) && !HELP_WORDS.has(target))
       void this.sendStatus(userId, username, async () => ((await this.chat.userExists(target)) ? this.status(target, "them") : t.unknownUser(target)));
     else return t.usage(trigger);
     return t.sent;
+  }
+
+  /**
+   * Posts last month's statistics in each channel, on the first business day of the month from
+   * 9:00, once. Does nothing otherwise, so it can run at startup and on a daily schedule.
+   */
+  async monthlyReport(): Promise<void> {
+    const prConfig = this.config.pullRequests;
+    if (!prConfig?.monthlyReport) return;
+    const tz = this.config.reconcile.timezone;
+    const now = this.now();
+    const { year, month, day } = zonedDate(now, tz);
+    if (!isFirstBusinessDay(now, tz) || now.getTime() < zonedMidnight(year, month, day, tz).getTime() + 9 * 3_600_000) return;
+    const last = monthOf(now, tz, -1);
+    const before = monthOf(now, tz, -2);
+    const key = zonedDate(last.from, tz);
+    const id = `${key.year}-${String(key.month).padStart(2, "0")}`;
+    for (const channel of prConfig.channels) {
+      let channelId: string | undefined;
+      try {
+        channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
+        if (!this.store.markPrReport(channelId, id)) continue;
+        const facts = await this.statsFacts([channel], before.from);
+        const reminders = (p: typeof last) => this.store.prReminderCount(channelId!, p.from.toISOString(), p.to.toISOString());
+        const t = messages(channel.locale, this.icons);
+        const name = (p: typeof last) => new Intl.DateTimeFormat(t.dateLocale, { month: "long", timeZone: tz }).format(p.from);
+        const report = renderTeamStats(t.prStats, name(last), teamStats(facts, last, tz, reminders(last)), {
+          month: name(before),
+          stats: teamStats(facts, before, tz, reminders(before)),
+        });
+        await this.chat.createPost(channelId, report);
+        log.info("pull request report posted", { channel: channel.channel, month: id });
+      } catch (err) {
+        if (channelId) this.store.unmarkPrReport(channelId, id);
+        log.error("pull request report failed", { channel: channel.channel, month: id, err });
+      }
+    }
+  }
+
+  /** One's own statistics, this month so far against the previous one, over every PR channel. */
+  async personalStats(username: string): Promise<string> {
+    const tz = this.config.reconcile.timezone;
+    const t = messages(this.config.pullRequests?.channels[0]?.locale ?? "en", this.icons);
+    const cur = monthOf(this.now(), tz);
+    const prev = monthOf(this.now(), tz, -1);
+    const facts = await this.statsFacts(this.config.pullRequests?.channels ?? [], prev.from);
+    const me = username.toLowerCase();
+    const prevName = new Intl.DateTimeFormat(t.dateLocale, { month: "long", timeZone: tz }).format(prev.from);
+    return renderPersonStats(t.prStats, prevName, personStats(facts, me, cur, tz), personStats(facts, me, prev, tz));
+  }
+
+  /**
+   * What the statistics need of the PRs announced in some channels, for activity from `from`: PRs
+   * announced up to a month earlier count, as they may be reviewed or merged then. Each PR once.
+   */
+  private async statsFacts(channels: PrChannelConfig[], from: Date): Promise<PrFacts[]> {
+    const since = new Date(from.getTime() - 31 * DAY_MS).toISOString();
+    const posts: PrPostRow[] = [];
+    const seen = new Set<string>();
+    for (const channel of channels) {
+      const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
+      for (const post of this.store.prPostsSince(channelId, since)) {
+        const key = `${post.repo}#${post.number}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        posts.push(post);
+      }
+    }
+    const kchat = (login: string) => this.config.team.get(login.toLowerCase())?.toLowerCase();
+    const activities = await mapLimit(posts, STATUS_CONCURRENCY, (post) => this.github.pullRequestActivity(post.repo, post.number));
+    const facts: PrFacts[] = [];
+    posts.forEach((post, i) => {
+      const pr = activities[i];
+      if (!pr) return;
+      const firstReview = pr.reviews[0]?.at ?? null;
+      // Announced as a draft: up for review once ready, if that came before the first review.
+      const ready = pr.readyAt && pr.readyAt > post.announcedAt && (!firstReview || pr.readyAt <= firstReview) ? pr.readyAt : null;
+      facts.push({
+        author: kchat(pr.author) ?? post.poster,
+        start: ready ?? post.announcedAt,
+        firstReview,
+        merged: pr.state === "merged" ? (pr.closed?.at ?? null) : null,
+        closed: pr.state === "closed" ? (pr.closed?.at ?? null) : null,
+        reviews: pr.reviews.map((r) => ({ user: kchat(r.user) ?? r.user.toLowerCase(), at: r.at })),
+      });
+    });
+    return facts;
   }
 
   /**

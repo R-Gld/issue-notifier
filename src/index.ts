@@ -62,10 +62,20 @@ if (prs && config.pullRequests) {
   log.info("pull request follow-up scheduled", { cron: config.pullRequests.cron, next: prCron.nextRun() });
 }
 
+// The monthly report checks for the first business day itself; at startup, it catches up a missed 9:00.
+let reportCron: Cron | undefined;
+if (prs && config.pullRequests?.monthlyReport) {
+  void notifier.enqueue("startup pull request report", () => prs.monthlyReport());
+  reportCron = new Cron("0 9 * * 1-5", { timezone: config.reconcile.timezone }, () => {
+    void notifier.enqueue("pull request report", () => prs.monthlyReport());
+  });
+}
+
 function shutdown(signal: string) {
   log.info("shutting down", { signal });
   cron.stop();
   prCron?.stop();
+  reportCron?.stop();
   server.close(() => {
     store.close();
     process.exit(0);

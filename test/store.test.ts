@@ -122,6 +122,31 @@ describe("store", () => {
     expect(store.prPost("missing")).toBeNull();
   });
 
+  it("keeps every announcement, the 🆙 posted and the monthly reports, for statistics", () => {
+    const store = new Store(":memory:");
+    const post = (postId: string, channelId: string, announcedAt: string) =>
+      store.upsertPrPost({ postId, channelId, repo: "acme/widgets", number: 1, poster: "rob", mentions: [], announcedAt, eventsAt: announcedAt });
+    post("p2", "c1", "2026-11-10T00:00:00Z");
+    post("p1", "c1", "2026-10-01T00:00:00Z");
+    post("p3", "c2", "2026-11-10T00:00:00Z");
+    store.updatePrPost("p2", { done: true });
+    expect(store.prPostsSince("c1", "2026-10-01T00:00:00Z").map((p) => p.postId)).toEqual(["p1", "p2"]);
+    expect(store.prPostsSince("c1", "2026-10-02T00:00:00Z").map((p) => p.postId)).toEqual(["p2"]);
+
+    store.addPrReminder("p1", "c1", "2026-11-01T00:00:00Z");
+    store.addPrReminder("p1", "c1", "2026-11-30T23:59:59Z");
+    store.addPrReminder("p2", "c1", "2026-12-01T00:00:00Z");
+    store.addPrReminder("p3", "c2", "2026-11-15T00:00:00Z");
+    expect(store.prReminderCount("c1", "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z")).toBe(2);
+    expect(store.prReminderCount("c2", "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z")).toBe(1);
+
+    expect(store.markPrReport("c1", "2026-11")).toBe(true);
+    expect(store.markPrReport("c1", "2026-11")).toBe(false);
+    expect(store.markPrReport("c2", "2026-11")).toBe(true);
+    store.unmarkPrReport("c1", "2026-11");
+    expect(store.markPrReport("c1", "2026-11")).toBe(true);
+  });
+
   it("adds thread events to announcements recorded by 1.5.x", () => {
     const dir = mkdtempSync(join(tmpdir(), "store-"));
     try {

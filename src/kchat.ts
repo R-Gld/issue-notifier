@@ -17,6 +17,10 @@ export interface ChatPost {
   deleteAt: number;
 }
 
+/** Posts kChat serves at most per `since` request, and how many of those a read chains at most. */
+const SINCE_PAGE = 100;
+const SINCE_MAX_PAGES = 50;
+
 export interface Chat {
   /** Channel id from team and channel names. */
   resolveChannel(team: string, channel: string): Promise<string>;
@@ -153,6 +157,19 @@ export class KChat implements Chat {
   }
 
   async channelPosts(channelId: string, since: number): Promise<ChatPost[]> {
+    // kChat serves the first 100 posts changed since then, by change: read on from the last one.
+    const posts = new Map<string, ChatPost>();
+    for (let from = since, pages = 0; pages < SINCE_MAX_PAGES; pages++) {
+      const page = await this.postsSince(channelId, from);
+      for (const p of page) posts.set(p.id, p);
+      const last = Math.max(from, ...page.map((p) => Math.max(p.updateAt, p.deleteAt)));
+      if (page.length < SINCE_PAGE || last === from) break;
+      from = last;
+    }
+    return [...posts.values()];
+  }
+
+  private async postsSince(channelId: string, since: number): Promise<ChatPost[]> {
     const res = await this.request<{ order: string[]; posts: Record<string, MmPost> }>(
       "GET",
       `/channels/${encodeURIComponent(channelId)}/posts?since=${since}`,

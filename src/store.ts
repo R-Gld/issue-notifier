@@ -133,6 +133,17 @@ export class Store {
         events_at TEXT
       );
       CREATE INDEX IF NOT EXISTS pr_posts_by_pr ON pr_posts (repo, number);
+      CREATE TABLE IF NOT EXISTS pr_reminders (
+        post_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS pr_reminders_by_channel ON pr_reminders (channel_id, at);
+      CREATE TABLE IF NOT EXISTS pr_reports (
+        channel_id TEXT NOT NULL,
+        month TEXT NOT NULL,
+        PRIMARY KEY (channel_id, month)
+      );
       CREATE TABLE IF NOT EXISTS chat_cursors (
         channel_id TEXT PRIMARY KEY,
         since INTEGER NOT NULL
@@ -351,6 +362,33 @@ export class Store {
     return (
       this.db.prepare(`${PR_POST_SELECT} WHERE channel_id = ? AND done = 0 ORDER BY announced_at`).all(channelId) as PrPostRecord[]
     ).map(toPrPost);
+  }
+
+  /** Every announcement of a channel since a date, followed or not, oldest first. */
+  prPostsSince(channelId: string, since: string): PrPostRow[] {
+    return (
+      this.db.prepare(`${PR_POST_SELECT} WHERE channel_id = ? AND announced_at >= ? ORDER BY announced_at`).all(channelId, since) as PrPostRecord[]
+    ).map(toPrPost);
+  }
+
+  /** Records a 🆙 posted under an announcement. */
+  addPrReminder(postId: string, channelId: string, at: string): void {
+    this.db.prepare(`INSERT INTO pr_reminders (post_id, channel_id, at) VALUES (?, ?, ?)`).run(postId, channelId, at);
+  }
+
+  /** 🆙 posted in a channel in [from, to). */
+  prReminderCount(channelId: string, from: string, to: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM pr_reminders WHERE channel_id = ? AND at >= ? AND at < ?`).get(channelId, from, to) as { n: number }).n;
+  }
+
+  /** Records a channel's monthly report (month as YYYY-MM); false if it was already posted. */
+  markPrReport(channelId: string, month: string): boolean {
+    return this.db.prepare(`INSERT OR IGNORE INTO pr_reports (channel_id, month) VALUES (?, ?)`).run(channelId, month).changes > 0;
+  }
+
+  /** Forgets a monthly report that could not be posted, for the next try. */
+  unmarkPrReport(channelId: string, month: string): void {
+    this.db.prepare(`DELETE FROM pr_reports WHERE channel_id = ? AND month = ?`).run(channelId, month);
   }
 
   /** Announcements of a pull request still followed, in any channel. */
