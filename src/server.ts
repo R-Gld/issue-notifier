@@ -55,12 +55,11 @@ export function createApp(deps: {
       const userId = form.get("user_id");
       const userName = form.get("user_name");
       if (!userId || !userName) return send(400, "missing user");
-      log.info("pull request status asked", { user: userName });
+      const text = form.get("text") ?? "";
+      log.info("pull request status asked", { user: userName, text });
       // kChat waits 3 seconds at most: the status, which asks GitHub, follows as a direct message.
-      void deps.command.prs.sendStatus(userId, userName);
-      return res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(JSON.stringify({ response_type: "ephemeral", text: deps.command.prs.statusSent() }));
+      const answer = deps.command.prs.statusCommand(userId, userName, text, form.get("command") || "/desktop-pr-status");
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ response_type: "ephemeral", text: answer }));
     }
     if (req.method !== "POST" || path !== "/webhook" || !deps.secret) return send(404, "not found");
 

@@ -192,6 +192,17 @@ describe("KChat custom emojis", () => {
       await expect(kchat.removeReaction("p1", "x")).rejects.toBeInstanceOf(HttpError);
     });
 
+    it("tells whether a username exists", async () => {
+      mockFetch(
+        on("GET", "/users/username/jane.doe", { body: { id: "u1" } }),
+        on("GET", "/users/username/nobody", { status: 404 }),
+        on("GET", "/users/username/", { status: 403 }),
+      );
+      expect(await kchat.userExists("jane.doe")).toBe(true);
+      expect(await kchat.userExists("nobody")).toBe(false);
+      await expect(kchat.userExists("x")).rejects.toBeInstanceOf(HttpError);
+    });
+
     it("opens the direct channel with a user", async () => {
       const { calls } = mockFetch(on("GET", "/users/me", { body: { id: "bot1" } }), on("POST", "/channels/direct", { status: 201, body: { id: "dm1" } }));
       expect(await kchat.directChannel("u2")).toBe("dm1");

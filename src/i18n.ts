@@ -95,6 +95,26 @@ export interface Messages {
     /** Ephemeral answer in the channel where the command was typed. */
     sent: string;
     failed: string;
+    /** Someone else's status (`/command @someone`): their texts. */
+    other: {
+      title: (user: string) => string;
+      mine: (count: number) => string;
+      nothingToReview: string;
+      noneOfYours: string;
+      allClear: (user: string) => string;
+    };
+    /** The whole team's (`/command team`). */
+    team: {
+      title: string;
+      reviewers: (count: number) => string;
+      authors: (count: number) => string;
+      drafts: (count: number) => string;
+      none: string;
+      allClear: string;
+    };
+    unknownUser: (user: string) => string;
+    /** Ephemeral answer to an argument the command does not take. */
+    usage: (command: string) => string;
   };
   /** The 🆙 posted under a PR announcement that waits, with the people it waits on. */
   prReminder: (wait: PrWait, mentions: string) => string;
@@ -166,6 +186,23 @@ const en = (i: Icons): Messages => ({
     },
     sent: "📬 Your pull request status is in your direct messages.",
     failed: "⚠️ Could not read the pull requests' status, try again in a moment.",
+    other: {
+      title: (u) => `#### 🔍 @${u}'s pull requests`,
+      mine: (n) => `**Theirs** (${n})`,
+      nothingToReview: "_No pull request is waiting for their review._",
+      noneOfYours: "_They have no open pull request._",
+      allClear: (u) => `Nothing for @${u} to review, and no open pull request of theirs. 🎉`,
+    },
+    team: {
+      title: "#### 🔍 The team's pull requests",
+      reviewers: (n) => `**Waiting on reviewers** (${n})`,
+      authors: (n) => `**Waiting on their author** (${n})`,
+      drafts: (n) => `**Drafts** (${n})`,
+      none: "_None._",
+      allClear: "No announced pull request is open. 🎉",
+    },
+    unknownUser: (u) => `⚠️ There is no @${u} on kChat.`,
+    usage: (c) => `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's.`,
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge enabled by ${by}`,
   prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
@@ -247,6 +284,23 @@ const fr = (i: Icons): Messages => ({
     },
     sent: "📬 L'état de tes PR t'attend en message privé.",
     failed: "⚠️ Impossible de lire l'état des PR, réessaie dans un instant.",
+    other: {
+      title: (u) => `#### 🔍 Les pull requests de @${u}`,
+      mine: (n) => `**Les siennes** (${n})`,
+      nothingToReview: "_Aucune PR n'attend sa review._",
+      noneOfYours: "_Aucune PR ouverte à son nom._",
+      allClear: (u) => `Rien à reviewer pour @${u}, et aucune PR ouverte à son nom. 🎉`,
+    },
+    team: {
+      title: "#### 🔍 Les pull requests de l'équipe",
+      reviewers: (n) => `**En attente des reviewers** (${n})`,
+      authors: (n) => `**En attente de leur auteur** (${n})`,
+      drafts: (n) => `**Drafts** (${n})`,
+      none: "_Aucune._",
+      allClear: "Aucune PR annoncée n'est ouverte. 🎉",
+    },
+    unknownUser: (u) => `⚠️ Personne ne s'appelle @${u} sur kChat.`,
+    usage: (c) => `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe.`,
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge activé par ${by}`,
   prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,

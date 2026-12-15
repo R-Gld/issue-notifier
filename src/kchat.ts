@@ -43,6 +43,8 @@ export interface Chat {
   removeReaction(postId: string, emoji: string): Promise<void>;
   /** The direct message channel between the bot and a user, created if needed. */
   directChannel(userId: string): Promise<string>;
+  /** Whether a user of that username exists. */
+  userExists(username: string): Promise<boolean>;
 }
 
 interface MmPost {
@@ -178,6 +180,16 @@ export class KChat implements Chat {
 
   async directChannel(userId: string): Promise<string> {
     return (await this.request<{ id: string }>("POST", "/channels/direct", [await this.me(), userId])).id;
+  }
+
+  async userExists(username: string): Promise<boolean> {
+    try {
+      await this.request("GET", `/users/username/${encodeURIComponent(username)}`);
+      return true;
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) return false;
+      throw err;
+    }
   }
 
   async removeReaction(postId: string, emoji: string): Promise<void> {

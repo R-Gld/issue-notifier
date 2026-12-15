@@ -185,6 +185,20 @@ describe("PR status slash command", () => {
     await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("Rien à reviewer") }));
   });
 
+  it("passes the command's argument, and answers the usage to one it does not take", async () => {
+    const res = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", command: "/prs", text: "what now" });
+    expect(await res.json()).toEqual({
+      response_type: "ephemeral",
+      text: "Utilisation : `/prs` pour tes PR, `/prs @quelqu'un` pour les siennes, `/prs équipe` pour celles de toute l'équipe.",
+    });
+    const team = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", text: "équipe" });
+    expect(((await team.json()) as { text: string }).text).toBe("📬 L'état de tes PR t'attend en message privé.");
+    await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("de l'équipe") }));
+    // Without the command's name, the usage names the usual one.
+    const usage = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", text: "?" });
+    expect(((await usage.json()) as { text: string }).text).toContain("`/desktop-pr-status équipe`");
+  });
+
   it("refuses wrong or missing tokens, and requests without a user", async () => {
     expect((await ask({ token: "nope", user_id: "u", user_name: "x" })).status).toBe(401);
     expect((await ask({ token: "cmd-tokeN", user_id: "u", user_name: "x" })).status).toBe(401);
