@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrActivity } from "../src/github.ts";
 import { EMOJI_ICONS, GITHUB_EMOJIS, type Icons } from "../src/icons.ts";
 import { Notifier } from "../src/notifier.ts";
-import { addBusinessDays, businessDaysBetween, desiredReactions, parseAnnouncement, PrFollowUp, turn, verdict } from "../src/prs.ts";
+import { addBusinessDays, businessDaysBetween, desiredReactions, mapLimit, parseAnnouncement, PrFollowUp, turn, verdict } from "../src/prs.ts";
 import { Store } from "../src/store.ts";
 import { FakeChat, FakeGitHub, REPO, testConfig } from "./helpers.ts";
 
@@ -989,8 +989,10 @@ describe("PrFollowUp, edge cases", () => {
       expect(await plainStatus(prs, "jane.doe")).toBe(
         "#### 🔍 Your pull requests\n\n**To review** (1)\n- [https://example.com/x](https://example.com/x) PR 1 · 👀 waiting for a review for 3 business days\n\n**Yours** (0)\n_You have no open pull request._",
       );
-      expect(prs.statusSent()).toBe("📬 Your pull request status is in your direct messages.");
-      expect(new PrFollowUp(testConfig(), store, chat, github).statusSent()).toBe("📬 Your pull request status is in your direct messages.");
+      expect(prs.statusCommand("u-jane", "jane.doe", "", "/pr")).toBe("📬 Your pull request status is in your direct messages.");
+      expect(new PrFollowUp(testConfig(), store, chat, github).statusCommand("u-jane", "jane.doe", "?", "/pr")).toBe(
+        "Usage: `/pr` for your pull requests, `/pr @someone` for theirs, `/pr team` for the whole team's.",
+      );
       expect(await plainStatus(new PrFollowUp(testConfig(), store, chat, github), "x")).toContain("Nothing to review");
     });
 
@@ -1050,6 +1052,93 @@ describe("PrFollowUp, edge cases", () => {
       expect(await prs.status("alice.dev")).toContain("**À reviewer** (1)\n- 🟢 [Widgets#1]");
     });
 
+    it("shows someone else's PRs, in the third person", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      announce(2, "u-jane", MONDAY);
+      setAs(1, { author: "rob-dev" });
+      setAs(2, { author: "jane-gh" });
+      await prs.sweep({ remind: false });
+      expect(await plainStatus(prs, "rob.dev")).toContain("**Les tiennes** (1)");
+      const status = (await prs.status("Jane.Doe", "them")).replace(/ · 💬 .*$/gm, "");
+      expect(status).toBe(
+        "#### 🔍 Les pull requests de @jane.doe\n\n**À reviewer** (1)\n- 🟢 [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1\n  - 👀 en attente de review depuis 3 jours ouvrés · 👥 @jane.doe\n\n**Les siennes** (1)\n- 🟢 [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2\n  - 👀 en attente de review depuis 3 jours ouvrés",
+      );
+      expect(await prs.status("alice.dev", "them")).toBe("#### 🔍 Les pull requests de @alice.dev\nRien à reviewer pour @alice.dev, et aucune PR ouverte à son nom. 🎉");
+      expect(await prs.status("rob.dev", "them")).toContain("**À reviewer** (0)\n_Aucune PR n'attend sa review._\n\n**Les siennes** (1)");
+      expect(await prs.status("jane.doe", "them")).not.toContain("_Aucune PR ouverte à son nom._");
+      setAs(2, { author: "jane-gh", state: "merged" });
+      expect(await prs.status("jane.doe", "them")).toContain("**Les siennes** (0)\n_Aucune PR ouverte à son nom._");
+    });
+
+    it("shows the whole team's PRs, by whom they wait on", async () => {
+      expect(await prs.teamStatus()).toBe("#### 🔍 Les pull requests de l'équipe\nAucune PR annoncée n'est ouverte. 🎉");
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      announce(2, "u-rob", MONDAY);
+      announce(3, "u-jane", MONDAY + DAY);
+      announce(4, "u-rob", MONDAY);
+      setAs(1, { author: "rob-dev" });
+      setAs(2, { author: "rob-dev", reviews: [review("alice-dev", "approved", at(MONDAY))] });
+      setAs(3, { author: "someone-unknown", draft: true });
+      setAs(4, { author: "rob-dev", state: "closed" });
+      await prs.sweep({ remind: false });
+      const status = (await prs.teamStatus()).replace(/ · 💬 .*$/gm, "");
+      expect(status).toBe(
+        [
+          "#### 🔍 Les pull requests de l'équipe",
+          "**En attente des reviewers** (1)\n- 🟢 [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1\n  - 👀 en attente de review depuis 3 jours ouvrés · 👥 @jane.doe",
+          "**En attente de leur auteur** (1)\n- 🟢 [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2\n  - ✅ approuvée, prête à être mergée depuis 3 jours ouvrés · 👤 @rob.dev",
+          // Its author is not in the team: whoever announced it.
+          "**Drafts** (1)\n- 🟢 [Widgets#3](https://github.com/Acme/Widgets/pull/3) PR 3\n  - 📝 draft · 👤 @jane.doe",
+        ].join("\n\n"),
+      );
+      // No draft: no drafts section; an empty group says so.
+      setAs(3, { author: "rob-dev" });
+      setAs(1, { author: "rob-dev", state: "merged" });
+      expect(await prs.teamStatus()).toMatch(/^#### 🔍 Les pull requests de l'équipe\n\n\*\*En attente des reviewers\*\* \(1\)\n- 🟢 \[Widgets#3\][^]*\*\*En attente de leur auteur\*\* \(1\)\n[^]*Widgets#2[^]*· 💬 \[le thread\]\([^)]*\)$/);
+      setAs(2, { author: "rob-dev", state: "merged" });
+      expect(await prs.teamStatus()).toContain("**En attente de leur auteur** (0)\n_Aucune._");
+    });
+
+    it("reads its arguments: none, @someone, team; anything else gets the usage", async () => {
+      chat.users.set("u-jane", "jane.doe");
+      chat.users.set("u-rob", "rob.dev");
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      await prs.sweep({ remind: false });
+      const dm = async (text: string) => {
+        const count = chat.posts.length;
+        const answer = prs.statusCommand("u-jane", "jane.doe", text, "/desktop-pr-status");
+        if (answer.startsWith("📬")) await vi.waitFor(() => expect(chat.posts.length).toBe(count + 1));
+        else expect(chat.posts).toHaveLength(count);
+        return { answer, message: chat.posts.length > count ? chat.posts.at(-1)!.message : null };
+      };
+      for (const text of ["", "  ", "@jane.doe", "Jane.Doe"]) expect((await dm(text)).message).toMatch(/^#### 🔍 Tes pull requests\n\n\*\*À reviewer\*\* \(1\)/);
+      for (const text of ["@rob.dev", " rob.dev "]) expect((await dm(text)).message).toMatch(/^#### 🔍 Les pull requests de @rob\.dev\n\n\*\*À reviewer\*\* \(0\)[^]*\*\*Les siennes\*\* \(1\)/);
+      for (const text of ["équipe", "Team", "equipe", "all", "tous", "TOUS"]) expect((await dm(text)).message).toMatch(/^#### 🔍 Les pull requests de l'équipe/);
+      expect(await dm("@nobody")).toEqual({ answer: "📬 L'état de tes PR t'attend en message privé.", message: "⚠️ Personne ne s'appelle @nobody sur kChat." });
+      const usage = "Utilisation : `/desktop-pr-status` pour tes PR, `/desktop-pr-status @quelqu'un` pour les siennes, `/desktop-pr-status équipe` pour celles de toute l'équipe.";
+      for (const text of ["aide", "help", "@team", "two words", "@", "<script>", "@jane.doe @rob.dev"]) expect(await dm(text)).toEqual({ answer: usage, message: null });
+    });
+
+    it("asks GitHub about several PRs at once", async () => {
+      for (let n = 1; n <= 20; n++) {
+        announce(n, "u-rob", MONDAY, "@jane.doe");
+        setAs(n, { author: "rob-dev" });
+      }
+      await prs.sweep({ remind: false });
+      let running = 0;
+      let peak = 0;
+      const read = github.pullRequestActivity.bind(github);
+      github.pullRequestActivity = async (repo, n) => {
+        peak = Math.max(peak, ++running);
+        await new Promise((r) => setTimeout(r, 5));
+        running--;
+        return read(repo, n);
+      };
+      expect(await prs.status("jane.doe")).toContain("**À reviewer** (20)");
+      expect(peak).toBe(8);
+    });
+
     it("sends the status as a direct message", async () => {
       await prs.sendStatus("u-jane", "jane.doe");
       expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("Rien à reviewer") });
@@ -1076,5 +1165,22 @@ describe("PrFollowUp, edge cases", () => {
       };
       await prs.sendStatus("u-jane", "jane.doe");
     });
+  });
+});
+
+describe("mapLimit", () => {
+  it("keeps the items' order, at most `limit` at a time", async () => {
+    let running = 0;
+    let peak = 0;
+    const slow = async (n: number) => {
+      peak = Math.max(peak, ++running);
+      await new Promise((r) => setTimeout(r, 10 - n));
+      running--;
+      return n * 2;
+    };
+    expect(await mapLimit([1, 2, 3, 4, 5], 2, slow)).toEqual([2, 4, 6, 8, 10]);
+    expect(peak).toBe(2);
+    expect(await mapLimit([], 3, slow)).toEqual([]);
+    await expect(mapLimit([1, 2], 2, async (n) => (n === 2 ? Promise.reject(new Error("boom")) : n))).rejects.toThrow("boom");
   });
 });

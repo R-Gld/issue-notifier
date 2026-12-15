@@ -100,6 +100,48 @@ export function desiredReactions(pr: PrActivity, icons: Icons): string[] {
   return out.map(reactionName);
 }
 
+/** How many PRs the status command asks GitHub about at once. */
+const STATUS_CONCURRENCY = 8;
+/** Arguments of the status command asking for the whole team, and for its usage. */
+const TEAM_WORDS = new Set(["team", "équipe", "equipe", "all", "tous"]);
+const HELP_WORDS = new Set(["help", "aide"]);
+
+interface StatusLine {
+  since: string;
+  text: string;
+}
+
+interface StatusEntry {
+  /** Null for a draft. */
+  turn: Turn | null;
+  /** kChat username of the author, or else of whoever announced the PR. */
+  author: string;
+  /** Whom it waits on, on the reviewers' turn; empty otherwise. */
+  reviewers: string[];
+  /** The PR's lines, with something added to its state. */
+  line: (extra: string) => StatusLine;
+}
+
+/** A status section: its header, then its PRs, the longest waiting first, or `empty`. */
+function section(header: string, lines: StatusLine[], empty: string): string {
+  const sorted = lines.sort((a, b) => a.since.localeCompare(b.since)).map((l) => l.text);
+  return [header, ...(sorted.length ? sorted : [empty])].join("\n");
+}
+
+/** `fn` over the items, `limit` at a time at most, results in the items' order. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /**
  * Follows up the pull requests people announce in chat channels: reactions on the announcement
  * show where reviews stand, and 🆙 in its thread pings whoever the PR has been waiting on for too long.
@@ -309,69 +351,125 @@ export class PrFollowUp {
 
   /**
    * The answer to the PR status command for a kChat user: the announced PRs waiting for their
-   * review, then their own, the longest waiting first. A line per PR, nobody mentioned.
+   * review, then their own, the longest waiting first. `person` says whether it is shown to them
+   * ("you") or to someone else ("them").
    */
-  async status(username: string): Promise<string> {
-    const me = username.toLowerCase();
-    const channels = this.config.pullRequests?.channels ?? [];
-    const t = messages(channels[0]?.locale ?? "en", this.icons).prStatus;
+  async status(username: string, person: "you" | "them" = "you"): Promise<string> {
+    const who = username.toLowerCase();
+    const texts = this.statusTexts();
+    const t = person === "you" ? texts : { ...texts, ...texts.other };
+    const title = person === "you" ? texts.title : texts.other.title(who);
+    const toReview: StatusLine[] = [];
+    const mine: StatusLine[] = [];
+    for (const e of await this.statusEntries()) {
+      if (e.author === who) mine.push(e.line(""));
+      else if (e.reviewers.includes(who)) toReview.push(e.line(""));
+    }
+    if (!toReview.length && !mine.length) return `${title}\n${person === "you" ? texts.allClear : texts.other.allClear(who)}`;
+    return [title, section(t.toReview(toReview.length), toReview, t.nothingToReview), section(t.mine(mine.length), mine, t.noneOfYours)].join("\n\n");
+  }
+
+  /** Every announced PR still open, by whom it waits on: reviewers, authors, then drafts. */
+  async teamStatus(): Promise<string> {
+    const t = this.statusTexts().team;
+    const groups: Record<"reviewers" | "author" | "draft", StatusLine[]> = { reviewers: [], author: [], draft: [] };
+    for (const e of await this.statusEntries()) {
+      const group = e.turn?.on ?? "draft";
+      groups[group].push(e.line(group === "reviewers" ? "" : ` · 👤 @${e.author}`));
+    }
+    if (!groups.reviewers.length && !groups.author.length && !groups.draft.length) return `${t.title}\n${t.allClear}`;
+    return [
+      t.title,
+      section(t.reviewers(groups.reviewers.length), groups.reviewers, t.none),
+      section(t.authors(groups.author.length), groups.author, t.none),
+      ...(groups.draft.length ? [section(t.drafts(groups.draft.length), groups.draft, "")] : []),
+    ].join("\n\n");
+  }
+
+  /**
+   * The open PRs of the announcements, each once (its oldest announcement), with where it stands.
+   * GitHub is asked for several PRs at a time.
+   */
+  private async statusEntries(): Promise<StatusEntry[]> {
+    const t = this.statusTexts();
     const icons = this.config.pullRequests?.statusIcons ?? {};
     const prIcon = icons.pr ?? this.icons.prOpen;
     const threadIcon = icons.thread ?? "💬";
     // Announcements posted since the last run count too.
     await this.scanAll();
-    const toReview: Array<{ since: string; line: string }> = [];
-    const mine: Array<{ since: string; line: string }> = [];
+    const announced: Array<{ channel: PrChannelConfig; post: PrPostRow }> = [];
     const seen = new Set<string>();
-    for (const channel of channels) {
+    for (const channel of this.config.pullRequests?.channels ?? []) {
       const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
       for (const post of this.store.activePrPosts(channelId)) {
         const key = `${post.repo}#${post.number}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const pr = await this.github.pullRequestActivity(post.repo, post.number);
-        if (!pr || pr.state !== "open") continue;
-        const author = this.config.team.get(pr.author.toLowerCase())?.toLowerCase() ?? post.poster;
-        const now = turn(pr, post.announcedAt);
-        const since = now?.since ?? post.announcedAt;
-        const waiting = now ? ` ${t.waiting(businessDaysBetween(since, this.now(), this.config.reconcile.timezone))}` : "";
-        // The oldest announcement of the PR: kChat opens a permalink of its own host in the app.
-        const thread = `${this.config.kchat.url}/${channel.kchatTeam}/pl/${post.postId}`;
-        // The PR on its line, where it stands and its thread under it.
-        // On the reviewers' turn, who is to review: in a direct message, mentions notify no one.
-        const reviewers = now?.on === "reviewers" ? this.mentions(now, post, pr) : [];
-        const who = reviewers.length ? ` · 👥 ${reviewers.map((r) => `@${r}`).join(" ")}` : "";
-        const describe = (state: string) =>
-          `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting}${who} · ${threadIcon} [${t.thread}](${thread})`;
-        if (author === me) mine.push({ since, line: describe(t.state[now?.wait ?? "draft"]) });
-        else if (now && reviewers.includes(me)) toReview.push({ since, line: describe(t.state[now.wait]) });
+        announced.push({ channel, post });
       }
     }
-    if (!toReview.length && !mine.length) return `${t.title}\n${t.allClear}`;
-    const section = (header: string, lines: typeof mine, empty: string) =>
-      [header, ...(lines.length ? lines.sort((a, b) => a.since.localeCompare(b.since)).map((l) => l.line) : [empty])].join("\n");
-    return [t.title, section(t.toReview(toReview.length), toReview, t.nothingToReview), section(t.mine(mine.length), mine, t.noneOfYours)].join("\n\n");
+    const activities = await mapLimit(announced, STATUS_CONCURRENCY, ({ post }) => this.github.pullRequestActivity(post.repo, post.number));
+    const entries: StatusEntry[] = [];
+    announced.forEach(({ channel, post }, i) => {
+      const pr = activities[i];
+      if (!pr || pr.state !== "open") return;
+      const now = turn(pr, post.announcedAt);
+      const since = now?.since ?? post.announcedAt;
+      const waiting = now ? ` ${t.waiting(businessDaysBetween(since, this.now(), this.config.reconcile.timezone))}` : "";
+      // kChat opens a permalink of its own host in the app.
+      const thread = `${this.config.kchat.url}/${channel.kchatTeam}/pl/${post.postId}`;
+      // On the reviewers' turn, who is to review: in a direct message, mentions notify no one.
+      const reviewers = now?.on === "reviewers" ? this.mentions(now, post, pr) : [];
+      const asked = reviewers.length ? ` · 👥 ${reviewers.map((r) => `@${r}`).join(" ")}` : "";
+      const state = t.state[now?.wait ?? "draft"];
+      entries.push({
+        turn: now,
+        author: this.config.team.get(pr.author.toLowerCase())?.toLowerCase() ?? post.poster,
+        reviewers,
+        // The PR on its line, where it stands and its thread under it.
+        line: (extra) => ({
+          since,
+          text: `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting}${asked}${extra} · ${threadIcon} [${t.thread}](${thread})`,
+        }),
+      });
+    });
+    return entries;
   }
 
-  /** What the slash command answers right away, only to whoever typed it. */
-  statusSent(): string {
-    return messages(this.config.pullRequests?.channels[0]?.locale ?? "en", this.icons).prStatus.sent;
+  private statusTexts() {
+    return messages(this.config.pullRequests?.channels[0]?.locale ?? "en", this.icons).prStatus;
   }
 
   /**
-   * Sends a kChat user their PR status as a direct message. Failures are logged and, when
-   * possible, reported to them; this never throws.
+   * Handles the PR status slash command: no argument for one's own PRs, `@someone` for theirs,
+   * `team` for all. Answers right away, only to whoever typed it, with an acknowledgement or the
+   * usage; the status itself follows as a direct message.
    */
-  async sendStatus(userId: string, username: string): Promise<void> {
-    const locale = this.config.pullRequests?.channels[0]?.locale ?? "en";
+  statusCommand(userId: string, username: string, text: string, trigger: string): string {
+    const t = this.statusTexts();
+    const arg = text.trim().toLowerCase();
+    const target = /^@?([a-z0-9._-]+)$/.exec(arg)?.[1];
+    if (!arg || target === username.toLowerCase()) void this.sendStatus(userId, username);
+    else if (TEAM_WORDS.has(arg)) void this.sendStatus(userId, username, () => this.teamStatus());
+    else if (target && !TEAM_WORDS.has(target) && !HELP_WORDS.has(target))
+      void this.sendStatus(userId, username, async () => ((await this.chat.userExists(target)) ? this.status(target, "them") : t.unknownUser(target)));
+    else return t.usage(trigger);
+    return t.sent;
+  }
+
+  /**
+   * Sends a kChat user a PR status (theirs by default) as a direct message. Failures are logged
+   * and, when possible, reported to them; this never throws.
+   */
+  async sendStatus(userId: string, username: string, render: () => Promise<string> = () => this.status(username)): Promise<void> {
     let channelId: string | undefined;
     try {
       channelId = await this.chat.directChannel(userId);
-      await this.chat.createPost(channelId, await this.status(username));
+      await this.chat.createPost(channelId, await render());
       log.info("pull request status sent", { user: username });
     } catch (err) {
       log.error("pull request status failed", { user: username, err });
-      if (channelId) await this.chat.createPost(channelId, messages(locale, this.icons).prStatus.failed).catch(() => undefined);
+      if (channelId) await this.chat.createPost(channelId, this.statusTexts().failed).catch(() => undefined);
     }
   }
 
