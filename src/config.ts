@@ -101,6 +101,8 @@ const fileSchema = z.object({
       lookbackDays: z.number().int().positive().default(30),
       /** Emojis of the status command's lines, before the PR and its thread: `:name:` or a standard emoji. */
       statusIcons: z.object({ pr: z.string().min(1).optional(), thread: z.string().min(1).optional() }).default({}),
+      /** Statistics of the past month, posted in each channel on its first business day at 9:00. */
+      monthlyReport: z.boolean().default(true),
     })
     .optional(),
 });
@@ -145,6 +147,7 @@ export interface PrConfig {
   lookbackDays: number;
   /** Unset: the PR icon of the icon set, and 💬. */
   statusIcons: { pr?: string; thread?: string };
+  monthlyReport: boolean;
 }
 
 export interface Config {

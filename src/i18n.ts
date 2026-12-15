@@ -118,9 +118,52 @@ export interface Messages {
   };
   /** The 🆙 posted under a PR announcement that waits, with the people it waits on. */
   prReminder: (wait: PrWait, mentions: string) => string;
+  /** Pull request statistics: the monthly report of a channel, and one's own. */
+  prStats: {
+    title: (month: string) => string;
+    personalTitle: string;
+    /** Column of the month in progress. */
+    thisMonth: string;
+    team: Record<"merged" | "closed" | "reviews" | "firstReview" | "firstReviewSlow" | "underOneDay" | "merge" | "mergeSlow" | "reminders", string>;
+    person: Record<"merged" | "firstReview" | "firstReviewSlow" | "merge" | "mergeSlow" | "reviews" | "share", string>;
+    days: (days: number) => string;
+    percent: (share: number) => string;
+    /** How to read the durations, under the table. */
+    note: string;
+    nothing: string;
+  };
 }
 
 const en = (i: Icons): Messages => ({
+  prStats: {
+    title: (m) => `#### 📊 Pull requests in ${m}`,
+    personalTitle: "#### 📊 Your pull request stats",
+    thisMonth: "This month",
+    team: {
+      merged: "Merged",
+      closed: "Closed without merge",
+      reviews: "Reviews",
+      firstReview: "First review (median)",
+      firstReviewSlow: "First review (slow cases)",
+      underOneDay: "Reviewed within a day",
+      merge: "Until merged (median)",
+      mergeSlow: "Until merged (slow cases)",
+      reminders: "🆙 posted",
+    },
+    person: {
+      merged: "Your PRs merged",
+      firstReview: "First review received (median)",
+      firstReviewSlow: "First review received (slow cases)",
+      merge: "Until merged (median)",
+      mergeSlow: "Until merged (slow cases)",
+      reviews: "Your reviews",
+      share: "Your share of the team's reviews",
+    },
+    days: (d) => `${d.toFixed(1)} d`,
+    percent: (s) => `${Math.round(s * 100)} %`,
+    note: "_Business days, from the announcement. Slow cases: one PR out of ten waits longer._",
+    nothing: "_No announced pull request in that period._",
+  },
   dateLocale: "en-GB",
   colon: ": ",
   field: {
@@ -202,7 +245,7 @@ const en = (i: Icons): Messages => ({
       allClear: "No announced pull request is open. 🎉",
     },
     unknownUser: (u) => `⚠️ There is no @${u} on kChat.`,
-    usage: (c) => `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's.`,
+    usage: (c) => `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's, \`${c} stats\` for your stats.`,
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge enabled by ${by}`,
   prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
@@ -219,6 +262,35 @@ const en = (i: Icons): Messages => ({
 });
 
 const fr = (i: Icons): Messages => ({
+  prStats: {
+    title: (m) => `#### 📊 Les pull requests en ${m}`,
+    personalTitle: "#### 📊 Tes stats PR",
+    thisMonth: "Ce mois-ci",
+    team: {
+      merged: "PR mergées",
+      closed: "Fermées sans merge",
+      reviews: "Reviews faites",
+      firstReview: "Première review (médiane)",
+      firstReviewSlow: "Première review (cas lents)",
+      underOneDay: "Reviewées en moins d'un jour",
+      merge: "Jusqu'au merge (médiane)",
+      mergeSlow: "Jusqu'au merge (cas lents)",
+      reminders: "🆙 postés",
+    },
+    person: {
+      merged: "Tes PR mergées",
+      firstReview: "Première review reçue (médiane)",
+      firstReviewSlow: "Première review reçue (cas lents)",
+      merge: "Jusqu'au merge (médiane)",
+      mergeSlow: "Jusqu'au merge (cas lents)",
+      reviews: "Tes reviews",
+      share: "Ta part des reviews de l'équipe",
+    },
+    days: (d) => `${d.toFixed(1).replace(".", ",")} j`,
+    percent: (s) => `${Math.round(s * 100)} %`,
+    note: "_Jours ouvrés, depuis l'annonce. Cas lents : une PR sur dix attend plus longtemps._",
+    nothing: "_Aucune PR annoncée sur cette période._",
+  },
   dateLocale: "fr-CH",
   colon: " : ",
   field: {
@@ -300,7 +372,7 @@ const fr = (i: Icons): Messages => ({
       allClear: "Aucune PR annoncée n'est ouverte. 🎉",
     },
     unknownUser: (u) => `⚠️ Personne ne s'appelle @${u} sur kChat.`,
-    usage: (c) => `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe.`,
+    usage: (c) => `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe, \`${c} stats\` pour tes stats.`,
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge activé par ${by}`,
   prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,

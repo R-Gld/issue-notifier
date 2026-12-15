@@ -76,6 +76,7 @@ reconcile:
 #   remindAfterDays: 5        # business days without progress before 🆙
 #   cron: "0 9-17 * * 1-5"    # when reminders may be posted (timezone of the reconcile)
 #   lookbackDays: 30          # how far back the first scan reads announcements
+#   monthlyReport: true       # last month's statistics, first business day at 9:00
 #   statusIcons:              # emojis of the PR status command's lines (default: PR icon, 💬)
 #     pr: ":github_better:"
 #     thread: ":kchat-logo:"

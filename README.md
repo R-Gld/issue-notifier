@@ -193,8 +193,32 @@ It takes one optional argument:
 | `/desktop-pr-status` | your PRs, as above |
 | `/desktop-pr-status @someone` | the same for someone else, in the third person (an unknown username says so) |
 | `/desktop-pr-status team` (or `équipe`, `all`, `tous`) | every followed PR, by whom it waits on: reviewers (with who), authors (with who), then drafts |
+| `/desktop-pr-status stats` | your [statistics](#monthly-report), this month so far against the last: your PRs merged, how long they waited for a first review and until merged, your reviews and your share of the team's |
 
 Anything else gets the usage, only to whoever typed it. GitHub is asked about 8 PRs at a time.
+
+#### Monthly report
+
+On the first business day of each month at 9:00 (reconcile timezone), each PR channel gets the past month's statistics, against the month before:
+
+```
+#### 📊 Pull requests in November
+| | November | October |
+|---|---|---|
+| Merged | 103 ↑ | 96 |
+| Closed without merge | 1 ↓ | 5 |
+| Reviews | 218 ↑ | 165 |
+| First review (median) | 0.2 d ↓ | 0.3 d |
+| First review (slow cases) | 2.6 d ↑ | 1.9 d |
+| Reviewed within a day | 71 % ↓ | 76 % |
+| Until merged (median) | 0.9 d = | 0.9 d |
+| Until merged (slow cases) | 4.0 d = | 4.0 d |
+| 🆙 posted | 3 ↓ | 5 |
+```
+
+- Over the PRs announced in the channel only, durations in business days (24 hours, weekends excluded) from the announcement, or from leaving draft when later; "slow cases" are the 90th percentile: one PR out of ten waits longer.
+- Nobody is named: individual figures only go to each person, with `/desktop-pr-status stats`.
+- Posted once per month and channel; a restart that day after 9:00 posts a missed one. Turn it off with `pullRequests.monthlyReport: false`.
 
 Each PR links to GitHub, with where it stands, who is to review it when it waits on reviewers, and a link to its announcement's thread in kChat on a line under it. Their emojis default to the PR icon of the icon set and 💬; set your own (custom emojis as `:name:`) with:
 
