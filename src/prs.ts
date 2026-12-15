@@ -151,6 +151,8 @@ export class PrFollowUp {
   private readonly icons: Icons;
   private readonly now: () => Date;
   private readonly image: (name: string) => Uint8Array<ArrayBuffer>;
+  /** Merged or closed PRs, which no longer change, for the statistics. */
+  private readonly finished = new Map<string, PrActivity>();
 
   constructor(
     private readonly config: Config,
@@ -512,22 +514,37 @@ export class PrFollowUp {
   /**
    * What the statistics need of the PRs announced in some channels, for activity from `from`: PRs
    * announced up to a month earlier count, as they may be reviewed or merged then. Each PR once.
+   * Announcements are read from the channels' history, not from those followed: the follow-up only
+   * knows what was posted since it started.
    */
   private async statsFacts(channels: PrChannelConfig[], from: Date): Promise<PrFacts[]> {
-    const since = new Date(from.getTime() - 31 * DAY_MS).toISOString();
-    const posts: PrPostRow[] = [];
+    const since = from.getTime() - 31 * DAY_MS;
+    const me = await this.chat.me();
+    const posts: Array<{ repo: string; number: number; poster: string; announcedAt: string }> = [];
     const seen = new Set<string>();
     for (const channel of channels) {
       const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
-      for (const post of this.store.prPostsSince(channelId, since)) {
-        const key = `${post.repo}#${post.number}`;
-        if (seen.has(key)) continue;
+      // Posts changed since then: older ones edited or reacted to since come too.
+      const history = (await this.chat.channelPosts(channelId, since))
+        .filter((p) => p.createAt >= since && !p.rootId && !p.type && !p.deleteAt && p.userId !== me)
+        .sort((a, b) => a.createAt - b.createAt);
+      for (const post of history) {
+        const parsed = parseAnnouncement(post.message);
+        const key = parsed && `${parsed.repo.toLowerCase()}#${parsed.number}`;
+        if (!parsed || !key || seen.has(key)) continue;
         seen.add(key);
-        posts.push(post);
+        posts.push({ ...parsed, poster: (await this.chat.username(post.userId)).toLowerCase(), announcedAt: new Date(post.createAt).toISOString() });
       }
     }
     const kchat = (login: string) => this.config.team.get(login.toLowerCase())?.toLowerCase();
-    const activities = await mapLimit(posts, STATUS_CONCURRENCY, (post) => this.github.pullRequestActivity(post.repo, post.number));
+    const activities = await mapLimit(posts, STATUS_CONCURRENCY, async (post) => {
+      const key = `${post.repo.toLowerCase()}#${post.number}`;
+      const known = this.finished.get(key);
+      if (known) return known;
+      const pr = await this.github.pullRequestActivity(post.repo, post.number);
+      if (pr && pr.state !== "open") this.finished.set(key, pr);
+      return pr;
+    });
     const facts: PrFacts[] = [];
     posts.forEach((post, i) => {
       const pr = activities[i];

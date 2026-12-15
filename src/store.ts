@@ -364,13 +364,6 @@ export class Store {
     ).map(toPrPost);
   }
 
-  /** Every announcement of a channel since a date, followed or not, oldest first. */
-  prPostsSince(channelId: string, since: string): PrPostRow[] {
-    return (
-      this.db.prepare(`${PR_POST_SELECT} WHERE channel_id = ? AND announced_at >= ? ORDER BY announced_at`).all(channelId, since) as PrPostRecord[]
-    ).map(toPrPost);
-  }
-
   /** Records a 🆙 posted under an announcement. */
   addPrReminder(postId: string, channelId: string, at: string): void {
     this.db.prepare(`INSERT INTO pr_reminders (post_id, channel_id, at) VALUES (?, ?, ?)`).run(postId, channelId, at);

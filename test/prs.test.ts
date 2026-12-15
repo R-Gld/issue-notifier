@@ -1261,9 +1261,37 @@ describe("PrFollowUp, edge cases", () => {
       expect(reportsIn(CHANNEL)).toHaveLength(1);
     });
 
-    it("writes the report in the channel's language, and says when nothing happened", async () => {
+    it("reads the announcements from the channel's history, even those never followed", async () => {
+      // No sweep: the follow-up knows nothing, as for months before it started.
       const prs = setup({ channels: [{ channel: "desktop-prs", locale: "en" }] });
-      await prs.monthlyReport(); // no sweep: nothing known
+      // Left out: replies, system and bot posts, deleted posts, posts before the window, a second announcement.
+      chat.say(CHANNEL, "u-rob", PR(9), NOV_2, { rootId: "x" });
+      chat.say(CHANNEL, "u-rob", PR(9), NOV_2, { type: "system_join_channel" });
+      chat.say(CHANNEL, "bot", PR(9), NOV_2);
+      chat.say(CHANNEL, "u-rob", PR(9), NOV_2, { deleteAt: NOV_2 + 1 });
+      chat.say(CHANNEL, "u-rob", PR(9), Date.parse("2026-08-01T08:00:00Z"), { updateAt: NOV_2 });
+      chat.say(CHANNEL, "u-rob", "no PR here", NOV_2);
+      chat.say(CHANNEL, "u-rob", PR(2), NOV_2 + DAY);
+      setPr(9, { state: "merged", closed: { by: "rob-dev", at: at(NOV_2 + DAY) } });
+      let asked = 0;
+      const read = github.pullRequestActivity.bind(github);
+      github.pullRequestActivity = async (repo, n) => {
+        asked++;
+        return read(repo, n);
+      };
+      await prs.monthlyReport();
+      const [report] = reportsIn(CHANNEL).map((p) => p.message);
+      expect(report).toMatch(/^#### 📊 Pull requests in November\n\| \| November \| October \|/);
+      expect(report).toContain("| Merged | 3 ↑ | 1 |");
+      // PRs 1 to 7, once each; the merged and closed ones are not asked again.
+      expect(asked).toBe(7);
+      await prs.personalStats("rob.dev");
+      expect(asked).toBe(7 + 2); // PR 5, still open, and PR 7, unknown
+    });
+
+    it("says when nothing happened", async () => {
+      chat.channelLog.length = 0;
+      await setup({ channels: [{ channel: "desktop-prs", locale: "en" }] }).monthlyReport();
       expect(reportsIn(CHANNEL).map((p) => p.message)).toEqual(["#### 📊 Pull requests in November\n_No announced pull request in that period._"]);
     });
 
