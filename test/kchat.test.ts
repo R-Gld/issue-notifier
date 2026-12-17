@@ -96,6 +96,19 @@ describe("KChat", () => {
     expect(await kchat.postChannel("hidden")).toBeNull();
     await expect(kchat.postChannel("err")).rejects.toBeInstanceOf(HttpError);
   });
+
+  it("reads a post as it is now, or null when it is gone", async () => {
+    mockFetch(
+      on("GET", "/posts/p1", { body: { id: "p1", user_id: "u1", root_id: "", message: "hi", type: "", create_at: 1, update_at: 2, delete_at: 0 } }),
+      on("GET", "/posts/gone", { status: 404 }),
+      on("GET", "/posts/hidden", { status: 403 }),
+      on("GET", "/posts/err", { status: 401 }),
+    );
+    expect(await kchat.post("p1")).toEqual({ id: "p1", userId: "u1", rootId: "", message: "hi", type: "", createAt: 1, updateAt: 2, deleteAt: 0 });
+    expect(await kchat.post("gone")).toBeNull();
+    expect(await kchat.post("hidden")).toBeNull();
+    await expect(kchat.post("err")).rejects.toBeInstanceOf(HttpError);
+  });
 });
 
 describe("KChat custom emojis", () => {

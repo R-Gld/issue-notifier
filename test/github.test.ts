@@ -257,6 +257,33 @@ describe("GitHub repository lookup", () => {
 });
 
 describe("GitHub polling helpers", () => {
+  it("asks only whether kept responses changed, except reads since a moving date, and logs what counted", async () => {
+    const kept = new Map<string, { etag: string; body: string }>();
+    const gh = new GitHub(() => [REPO], "ghp_x", { get: (u) => kept.get(u) ?? null, set: (u, etag, body) => kept.set(u, { etag, body }) });
+    const { calls } = mockFetch(
+      on("GET", "/issues/1201", (call) =>
+        call.headers["if-none-match"] === '"i1"' ? { status: 304 } : { body: issue1201, headers: { ETag: '"i1"' } },
+      ),
+      on("GET", "since=", { body: [], headers: { ETag: '"s"' } }),
+    );
+    await gh.getIssue(REPO, 1201);
+    expect(await gh.getIssue(REPO, 1201)).toMatchObject({ kind: "issue", issue: { number: 1201 } });
+    expect(calls[1]!.headers["if-none-match"]).toBe('"i1"');
+    await gh.listUpdatedIssues(REPO, "2026-11-01T10:00:00Z");
+    await gh.listUpdatedIssues(REPO, "2026-11-01T10:00:00Z");
+    expect(calls.slice(2).map((c) => c.headers["if-none-match"])).toEqual([undefined, undefined]);
+    expect([...kept.keys()]).toEqual([`${API}/repos/${REPO}/issues/1201`]);
+
+    const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    gh.logUsage();
+    gh.logUsage();
+    const logged = out.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>);
+    expect(logged).toEqual([
+      expect.objectContaining({ msg: "GitHub REST requests in the last hour", requests: 4, unchanged: 1, counted: 3 }),
+      expect.objectContaining({ requests: 0, unchanged: 0, counted: 0 }),
+    ]);
+  });
+
   it("lists issues of any state updated since a time, without pull requests", async () => {
     const page = Array.from({ length: 100 }, (_, i) => ({ ...issue1201, number: i + 1 }));
     const { calls } = mockFetch(

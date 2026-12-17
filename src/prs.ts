@@ -184,11 +184,12 @@ export class PrFollowUp {
    * Reads new announcements of every channel, then syncs each followed PR. Reminders are only
    * posted when `remind` is set, i.e. on the schedule, never at a restart in the middle of the night.
    */
-  async sweep(opts: { remind: boolean }): Promise<void> {
+  async sweep(opts: { remind: boolean; reread?: boolean }): Promise<void> {
     for (const channel of this.config.pullRequests?.channels ?? []) {
       try {
         const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
         await this.scan(channel, channelId);
+        if (opts.reread) await this.reread(channel, channelId);
         const posts = this.store.activePrPosts(channelId);
         for (const post of posts) await this.sync(channel, post, opts.remind);
         log.info("pull requests followed up", { channel: channel.channel, followed: posts.length });
@@ -253,6 +254,23 @@ export class PrFollowUp {
       await this.record(channel, channelId, post, firstScan);
     }
     this.store.setChatCursor(channelId, cursor);
+  }
+
+  /**
+   * Reads the announcements still followed again, as a scan would after an edit. An announcement
+   * only gets read when it changes: one recorded by an older version (or before the channel's
+   * repositories changed) keeps what that version read until then.
+   */
+  private async reread(channel: PrChannelConfig, channelId: string): Promise<void> {
+    for (const row of this.store.activePrPosts(channelId)) {
+      try {
+        // A post gone is left to the sync, which stops following it.
+        const post = await this.chat.post(row.postId);
+        if (post && !post.deleteAt) await this.record(channel, channelId, post, false);
+      } catch (err) {
+        log.warn("cannot read pull request announcement again", { channel: channel.channel, postId: row.postId, err });
+      }
+    }
   }
 
   /**

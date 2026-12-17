@@ -31,6 +31,8 @@ export interface Chat {
   deletePost(postId: string): Promise<void>;
   /** Channel holding a post, or null if the post is gone. */
   postChannel(postId: string): Promise<string | null>;
+  /** A post as it reads now, or null if it is gone. */
+  post(postId: string): Promise<ChatPost | null>;
   /** Whether a custom emoji of that name exists. */
   emojiExists(name: string): Promise<boolean>;
   /** Creates a custom emoji from a PNG image. */
@@ -60,6 +62,19 @@ interface MmPost {
   create_at: number;
   update_at: number;
   delete_at: number;
+}
+
+function toChatPost(p: MmPost): ChatPost {
+  return {
+    id: p.id,
+    userId: p.user_id,
+    rootId: p.root_id ?? "",
+    message: p.message ?? "",
+    type: p.type ?? "",
+    createAt: p.create_at,
+    updateAt: p.update_at,
+    deleteAt: p.delete_at ?? 0,
+  };
 }
 
 /** Minimal kChat (Mattermost API v4) client acting as the bot account. */
@@ -106,6 +121,15 @@ export class KChat implements Chat {
   async postChannel(postId: string): Promise<string | null> {
     try {
       return (await this.request<{ channel_id: string }>("GET", `/posts/${postId}`)).channel_id;
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 404 || err.status === 403)) return null;
+      throw err;
+    }
+  }
+
+  async post(postId: string): Promise<ChatPost | null> {
+    try {
+      return toChatPost(await this.request<MmPost>("GET", `/posts/${postId}`));
     } catch (err) {
       if (err instanceof HttpError && (err.status === 404 || err.status === 403)) return null;
       throw err;
@@ -174,16 +198,7 @@ export class KChat implements Chat {
       "GET",
       `/channels/${encodeURIComponent(channelId)}/posts?since=${since}`,
     );
-    return Object.values(res.posts ?? {}).map((p) => ({
-      id: p.id,
-      userId: p.user_id,
-      rootId: p.root_id ?? "",
-      message: p.message ?? "",
-      type: p.type ?? "",
-      createAt: p.create_at,
-      updateAt: p.update_at,
-      deleteAt: p.delete_at ?? 0,
-    }));
+    return Object.values(res.posts ?? {}).map(toChatPost);
   }
 
   async addReaction(postId: string, emoji: string): Promise<void> {

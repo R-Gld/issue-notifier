@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store.ts";
 import { OTHER_REPO, REPO } from "./helpers.ts";
 
@@ -97,6 +97,42 @@ describe("store", () => {
     expect(store.getThread({ repo: REPO, number: 1 })).toMatchObject({ historyCursor: 5, historyDone: true });
     store.saveThread({ ...row, postId: "p2" });
     expect(store.getThread({ repo: REPO, number: 1 })!.postId).toBe("p2");
+  });
+
+  it("keeps GitHub responses by URL, and drops those unused for a week, at most once an hour", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-01T10:00:00Z") });
+    try {
+      const store = new Store(":memory:");
+      expect(store.httpCached("u1")).toBeNull();
+      store.setHttpCached("u1", '"a"', "{}");
+      store.setHttpCached("u2", '"b"', "[]");
+      store.setHttpCached("u2", '"c"', "[1]");
+      expect(store.httpCached("u2")).toEqual({ etag: '"c"', body: "[1]" });
+
+      vi.setSystemTime(Date.parse("2026-12-07T10:00:00Z"));
+      expect(store.httpCached("u2")).not.toBeNull(); // used: kept a week more
+      vi.setSystemTime(Date.parse("2026-12-08T10:00:01Z"));
+      store.setHttpCached("u3", '"d"', "{}");
+      expect(store.httpCached("u1")).toBeNull();
+      expect(store.httpCached("u2")).not.toBeNull();
+
+      // Pruned at most once an hour: what turns a week old meanwhile waits for the next.
+      vi.setSystemTime(Date.parse("2026-12-15T10:30:00Z"));
+      store.setHttpCached("x", '"x"', "{}"); // prunes
+      vi.setSystemTime(Date.parse("2026-12-15T10:31:00Z"));
+      store.setHttpCached("y", '"y"', "{}");
+      vi.setSystemTime(Date.parse("2026-12-22T10:00:00Z"));
+      store.setHttpCached("a", '"a"', "{}"); // prunes, before Dec 15 10:00
+      vi.setSystemTime(Date.parse("2026-12-22T10:45:00Z"));
+      store.setHttpCached("b", '"b"', "{}"); // within the hour: no pruning
+      expect(store.httpCached("x")).not.toBeNull();
+      vi.setSystemTime(Date.parse("2026-12-22T11:00:01Z"));
+      store.setHttpCached("c", '"c"', "{}"); // prunes, before Dec 15 11:00:01
+      expect(store.httpCached("y")).toBeNull();
+      expect(store.httpCached("x")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("deduplicates deliveries and can forget one", () => {
