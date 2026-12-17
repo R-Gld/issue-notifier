@@ -39,7 +39,8 @@ export function createApp(deps: {
 }): Server {
   return createServer(async (req, res) => {
     const send = (status: number, body: string) => res.writeHead(status, { "Content-Type": "text/plain" }).end(body);
-    const path = (req.url ?? "/").split("?")[0];
+    // Always set on requests an http.Server receives.
+    const path = req.url!.split("?")[0];
 
     if (req.method === "GET" && path === "/health") return send(200, "ok");
     if (req.method === "POST" && path === "/kchat/command" && deps.command) {

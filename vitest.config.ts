@@ -8,7 +8,7 @@ export default defineConfig({
       // Wiring only: exercised by running the service.
       exclude: ["src/index.ts"],
       reporter: ["text-summary", "text"],
-      thresholds: { lines: 100, functions: 95, branches: 95, statements: 98 },
+      thresholds: { lines: 100, functions: 100, branches: 100, statements: 100 },
     },
   },
 });
