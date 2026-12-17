@@ -3,6 +3,7 @@ import type { GitHubApi, PrActivity } from "./github.ts";
 import { messages, type PrWait } from "./i18n.ts";
 import { CUSTOM_EMOJIS, EMOJI_ICONS, ensureEmoji, reactionName, readImage, type Icons } from "./icons.ts";
 import { PostMissingError, type Chat, type ChatPost } from "./kchat.ts";
+import { RateLimitError } from "./http.ts";
 import { log } from "./log.ts";
 import { isFirstBusinessDay, monthOf, personStats, renderPersonStats, renderTeamStats, teamStats, zonedDate, zonedMidnight, type PrFacts } from "./prstats.ts";
 import { plain } from "./render.ts";
@@ -15,7 +16,7 @@ const BROADCAST = new Set(["all", "channel", "here"]);
 const DAY_MS = 86_400_000;
 
 /** `[desktop-kDrive#12](url)`: the repository's short name, as GitHub writes it. */
-const prLink = (pr: PrActivity) => {
+const prLink = (pr: { url: string }) => {
   const m = /github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/.exec(pr.url);
   return `[${m ? `${m[1]}#${m[2]}` : pr.url}](${pr.url})`;
 };
@@ -365,28 +366,39 @@ export class PrFollowUp {
     const title = person === "you" ? texts.title : texts.other.title(who);
     const toReview: StatusLine[] = [];
     const mine: StatusLine[] = [];
-    for (const e of await this.statusEntries()) {
+    const [entries, unannounced] = await Promise.all([this.statusEntries(), this.unannounced()]);
+    for (const e of entries) {
       if (e.author === who) mine.push(e.line(""));
       else if (e.reviewers.includes(who)) toReview.push(e.line(""));
     }
-    if (!toReview.length && !mine.length) return `${title}\n${person === "you" ? texts.allClear : texts.other.allClear(who)}`;
-    return [title, section(t.toReview(toReview.length), toReview, t.nothingToReview), section(t.mine(mine.length), mine, t.noneOfYours)].join("\n\n");
+    const hidden = unannounced.filter((u) => u.author === who).map((u) => u.line(""));
+    if (!toReview.length && !mine.length && !hidden.length) return `${title}\n${person === "you" ? texts.allClear : texts.other.allClear(who)}`;
+    return [
+      title,
+      section(t.toReview(toReview.length), toReview, t.nothingToReview),
+      section(t.mine(mine.length), mine, t.noneOfYours),
+      ...(hidden.length ? [section(texts.unannounced.title(hidden.length), hidden, "")] : []),
+    ].join("\n\n");
   }
 
   /** Every announced PR still open, by whom it waits on: reviewers, authors, then drafts. */
   async teamStatus(): Promise<string> {
     const t = this.statusTexts().team;
     const groups: Record<"reviewers" | "author" | "draft", StatusLine[]> = { reviewers: [], author: [], draft: [] };
-    for (const e of await this.statusEntries()) {
+    const [entries, unannounced] = await Promise.all([this.statusEntries(), this.unannounced()]);
+    for (const e of entries) {
       const group = e.turn?.on ?? "draft";
       groups[group].push(e.line(group === "reviewers" ? "" : ` · 👤 @${e.author}`));
     }
-    if (!groups.reviewers.length && !groups.author.length && !groups.draft.length) return `${t.title}\n${t.allClear}`;
+    // A GitHub login outside the team is no kChat username: shown, not mentioned.
+    const hidden = unannounced.map((u) => u.line(` · 👤 ${u.author ? `@${u.author}` : u.login}`));
+    if (!groups.reviewers.length && !groups.author.length && !groups.draft.length && !hidden.length) return `${t.title}\n${t.allClear}`;
     return [
       t.title,
       section(t.reviewers(groups.reviewers.length), groups.reviewers, t.none),
       section(t.authors(groups.author.length), groups.author, t.none),
       ...(groups.draft.length ? [section(t.drafts(groups.draft.length), groups.draft, "")] : []),
+      ...(hidden.length ? [section(this.statusTexts().unannounced.title(hidden.length), hidden, "")] : []),
     ].join("\n\n");
   }
 
@@ -438,6 +450,37 @@ export class PrFollowUp {
       });
     });
     return entries;
+  }
+
+  /**
+   * Open PRs of the repositories announced in the channels that were never announced, drafts
+   * included. Only those opened since the oldest announcement known: older ones may have been
+   * announced before the follow-up started.
+   */
+  private async unannounced(): Promise<Array<{ author: string | null; login: string; line: (extra: string) => StatusLine }>> {
+    const t = this.statusTexts();
+    const tz = this.config.reconcile.timezone;
+    const prIcon = this.config.pullRequests?.statusIcons.pr ?? this.icons.prOpen;
+    // Each repository once, from the oldest announcement known in any channel.
+    const repos = new Map<string, string>();
+    for (const channel of this.config.pullRequests?.channels ?? []) {
+      const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
+      const since = this.store.firstAnnouncedAt(channelId);
+      for (const repo of this.store.prRepos(channelId)) if (since && (!repos.has(repo) || since < repos.get(repo)!)) repos.set(repo, since);
+    }
+    const lists = await mapLimit([...repos], STATUS_CONCURRENCY, ([repo]) => this.github.openPullRequests(repo));
+    return [...repos].flatMap(([repo, since], i) =>
+      lists[i]!
+        .filter((pr) => pr.createdAt >= since && !this.store.prAnnounced(repo, pr.number))
+        .map((pr) => ({
+          author: this.config.team.get(pr.author.toLowerCase())?.toLowerCase() ?? null,
+          login: pr.author,
+          line: (extra: string) => ({
+            since: pr.createdAt,
+            text: `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${pr.draft ? t.state.draft : t.unannounced.ready} ${t.waiting(businessDaysBetween(pr.createdAt, this.now(), tz))}${extra}`,
+          }),
+        })),
+    );
   }
 
   private statusTexts() {
@@ -576,7 +619,10 @@ export class PrFollowUp {
       log.info("pull request status sent", { user: username });
     } catch (err) {
       log.error("pull request status failed", { user: username, err });
-      if (channelId) await this.chat.createPost(channelId, this.statusTexts().failed).catch(() => undefined);
+      const m = messages(this.config.pullRequests?.channels[0]?.locale ?? "en", this.icons);
+      const at = (d: Date) => new Intl.DateTimeFormat(m.dateLocale, { hour: "2-digit", minute: "2-digit", timeZone: this.config.reconcile.timezone }).format(d);
+      const message = err instanceof RateLimitError ? m.prStatus.rateLimited(err.resetAt && at(err.resetAt)) : m.prStatus.failed;
+      if (channelId) await this.chat.createPost(channelId, message).catch(() => undefined);
     }
   }
 

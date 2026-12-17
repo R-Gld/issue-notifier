@@ -95,6 +95,8 @@ export interface Messages {
     /** Ephemeral answer in the channel where the command was typed. */
     sent: string;
     failed: string;
+    /** GitHub's rate limit: when it ends, as a local time, if known. */
+    rateLimited: (resetAt: string | null) => string;
     /** Someone else's status (`/command @someone`): their texts. */
     other: {
       title: (user: string) => string;
@@ -112,6 +114,8 @@ export interface Messages {
       none: string;
       allClear: string;
     };
+    /** Open PRs never announced. */
+    unannounced: { title: (count: number) => string; ready: string };
     unknownUser: (user: string) => string;
     /** Ephemeral answer to an argument the command does not take. */
     usage: (command: string) => string;
@@ -229,6 +233,7 @@ const en = (i: Icons): Messages => ({
     },
     sent: "📬 Your pull request status is in your direct messages.",
     failed: "⚠️ Could not read the pull requests' status, try again in a moment.",
+    rateLimited: (at) => `⏳ GitHub is limiting the bot's requests for now (rate limit): try again ${at ? `after ${at}` : "later"}.`,
     other: {
       title: (u) => `#### 🔍 @${u}'s pull requests`,
       mine: (n) => `**Theirs** (${n})`,
@@ -244,6 +249,7 @@ const en = (i: Icons): Messages => ({
       none: "_None._",
       allClear: "No announced pull request is open. 🎉",
     },
+    unannounced: { title: (n) => `**Not announced yet** (${n})`, ready: "📣 open, not announced" },
     unknownUser: (u) => `⚠️ There is no @${u} on kChat.`,
     usage: (c) => `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's, \`${c} stats\` for your stats.`,
   },
@@ -356,6 +362,7 @@ const fr = (i: Icons): Messages => ({
     },
     sent: "📬 L'état de tes PR t'attend en message privé.",
     failed: "⚠️ Impossible de lire l'état des PR, réessaie dans un instant.",
+    rateLimited: (at) => `⏳ GitHub limite pour l'instant les requêtes du bot (rate limit) : réessaie ${at ? `après ${at}` : "plus tard"}.`,
     other: {
       title: (u) => `#### 🔍 Les pull requests de @${u}`,
       mine: (n) => `**Les siennes** (${n})`,
@@ -371,6 +378,7 @@ const fr = (i: Icons): Messages => ({
       none: "_Aucune._",
       allClear: "Aucune PR annoncée n'est ouverte. 🎉",
     },
+    unannounced: { title: (n) => `**Pas encore annoncées** (${n})`, ready: "📣 ouverte, pas annoncée" },
     unknownUser: (u) => `⚠️ Personne ne s'appelle @${u} sur kChat.`,
     usage: (c) => `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe, \`${c} stats\` pour tes stats.`,
   },

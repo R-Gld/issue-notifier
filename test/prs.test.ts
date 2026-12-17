@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrActivity } from "../src/github.ts";
 import { EMOJI_ICONS, GITHUB_EMOJIS, type Icons } from "../src/icons.ts";
+import { RateLimitError } from "../src/http.ts";
 import { Notifier } from "../src/notifier.ts";
 import { addBusinessDays, businessDaysBetween, desiredReactions, mapLimit, parseAnnouncement, PrFollowUp, turn, verdict } from "../src/prs.ts";
 import { Store } from "../src/store.ts";
@@ -1139,6 +1140,88 @@ describe("PrFollowUp, edge cases", () => {
       };
       expect(await prs.status("jane.doe")).toContain("**À reviewer** (20)");
       expect(peak).toBe(8);
+    });
+
+    describe("PRs opened but not announced", () => {
+      const open = (n: number, author: string, at: number, draft = false) => ({
+        number: n,
+        title: `PR ${n}`,
+        url: `https://github.com/Acme/Widgets/pull/${n}`,
+        draft,
+        author,
+        createdAt: new Date(at).toISOString(),
+      });
+
+      beforeEach(async () => {
+        prs = setup({}, { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev" } });
+        announce(1, "u-rob", MONDAY, "@jane.doe");
+        setAs(1, { author: "rob-dev" });
+        announce(6, "u-rob", MONDAY);
+        setAs(6, { author: "rob-dev", state: "merged" });
+        await prs.sweep({ remind: false });
+        github.openPrs.set("acme/widgets", [
+          open(1, "rob-dev", MONDAY), // announced
+          open(6, "rob-dev", MONDAY), // announced, merged then reopened
+          open(3, "Rob-Dev", MONDAY + 2 * DAY, true),
+          open(2, "rob-dev", MONDAY + DAY),
+          open(4, "alice-dev", MONDAY + DAY),
+          open(7, "stranger", MONDAY + DAY),
+          open(5, "rob-dev", MONDAY - DAY), // before the first announcement known
+        ]);
+      });
+
+      it("lists one's own, drafts included, after the announced ones", async () => {
+        expect(await plainStatus(prs, "rob.dev")).toBe(
+          [
+            "#### 🔍 Tes pull requests",
+            "**À reviewer** (0)\n_Aucune PR n'attend ta review._",
+            "**Les tiennes** (1)\n- [Widgets#1](https://github.com/Acme/Widgets/pull/1) PR 1 · 👀 en attente de review depuis 3 jours ouvrés",
+            "**Pas encore annoncées** (2)\n- [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2 · 📣 ouverte, pas annoncée depuis 2 jours ouvrés\n- [Widgets#3](https://github.com/Acme/Widgets/pull/3) PR 3 · 📝 draft depuis 1 jour ouvré",
+          ].join("\n\n"),
+        );
+        // Someone with nothing but an unannounced PR gets the sections, not "all clear".
+        expect(await plainStatus(prs, "alice.dev")).toContain("**Les tiennes** (0)\n_Tu n'as aucune PR ouverte._\n\n**Pas encore annoncées** (1)\n- [Widgets#4]");
+        expect(await prs.status("alice.dev", "them")).toContain("**Pas encore annoncées** (1)");
+        // Nothing of the sort: no section.
+        expect(await plainStatus(prs, "jane.doe")).not.toContain("Pas encore annoncées");
+      });
+
+      it("lists them all in the team view, by who opened them", async () => {
+        const status = (await prs.teamStatus()).replace(/ · 💬 .*$/gm, "");
+        expect(status).toContain(
+          [
+            "**Pas encore annoncées** (4)",
+            "- 🟢 [Widgets#2](https://github.com/Acme/Widgets/pull/2) PR 2\n  - 📣 ouverte, pas annoncée depuis 2 jours ouvrés · 👤 @rob.dev",
+            "- 🟢 [Widgets#4](https://github.com/Acme/Widgets/pull/4) PR 4\n  - 📣 ouverte, pas annoncée depuis 2 jours ouvrés · 👤 @alice.dev",
+            // Not in the team: shown, not mentioned.
+            "- 🟢 [Widgets#7](https://github.com/Acme/Widgets/pull/7) PR 7\n  - 📣 ouverte, pas annoncée depuis 2 jours ouvrés · 👤 stranger",
+            "- 🟢 [Widgets#3](https://github.com/Acme/Widgets/pull/3) PR 3\n  - 📝 draft depuis 1 jour ouvré · 👤 @rob.dev",
+          ].join("\n"),
+        );
+        // Only unannounced PRs: the team view shows them rather than "all clear".
+        setAs(1, { author: "rob-dev", state: "merged" });
+        expect(await prs.teamStatus()).toMatch(/^#### 🔍 Les pull requests de l'équipe\n\n\*\*En attente des reviewers\*\* \(0\)\n_Aucune\._[^]*\*\*Pas encore annoncées\*\* \(4\)/);
+      });
+
+      it("knows nothing of a channel that never had an announcement", async () => {
+        const fresh = new PrFollowUp(testConfig({ pullRequests: { channels: ["empty"] } }), store, chat, github, { now: () => now });
+        expect(await fresh.teamStatus()).toBe("#### 🔍 Les pull requests de l'équipe\nAucune PR annoncée n'est ouverte. 🎉");
+      });
+    });
+
+    it("says when GitHub's rate limit is reached, and until when", async () => {
+      announce(1, "u-rob", MONDAY, "@jane.doe");
+      setAs(1, { author: "rob-dev" });
+      await prs.sweep({ remind: false });
+      let resetAt: Date | null = new Date("2026-12-17T17:10:29Z");
+      github.pullRequestActivity = async () => {
+        throw new RateLimitError(403, "API rate limit exceeded", "https://api.github.com/x", resetAt);
+      };
+      await prs.sendStatus("u-jane", "jane.doe");
+      expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: "⏳ GitHub limite pour l'instant les requêtes du bot (rate limit) : réessaie après 18:10." });
+      resetAt = null;
+      await prs.sendStatus("u-jane", "jane.doe");
+      expect(chat.posts.at(-1)!.message).toBe("⏳ GitHub limite pour l'instant les requêtes du bot (rate limit) : réessaie plus tard.");
     });
 
     it("sends the status as a direct message", async () => {

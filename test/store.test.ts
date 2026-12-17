@@ -122,6 +122,22 @@ describe("store", () => {
     expect(store.prPost("missing")).toBeNull();
   });
 
+  it("tells which repositories a channel announces, since when, and whether a PR ever was", () => {
+    const store = new Store(":memory:");
+    expect(store.firstAnnouncedAt("c1")).toBeNull();
+    const post = (postId: string, channelId: string, repo: string, number: number, announcedAt: string) =>
+      store.upsertPrPost({ postId, channelId, repo, number, poster: "rob", mentions: [], announcedAt, eventsAt: announcedAt });
+    post("p1", "c1", "Acme/Widgets", 1, "2026-11-20T00:00:00Z");
+    post("p2", "c1", "acme/gadgets", 2, "2026-11-14T00:00:00Z");
+    post("p3", "c1", "acme/widgets", 3, "2026-12-01T00:00:00Z");
+    post("p4", "c2", "acme/other", 4, "2026-10-01T00:00:00Z");
+    store.updatePrPost("p1", { done: true });
+    expect(store.prRepos("c1")).toEqual(["acme/gadgets", "acme/widgets"]);
+    expect(store.firstAnnouncedAt("c1")).toBe("2026-11-14T00:00:00Z");
+    expect(store.prAnnounced("ACME/Widgets", 1)).toBe(true);
+    expect(store.prAnnounced("acme/widgets", 2)).toBe(false);
+  });
+
   it("keeps the 🆙 posted and the monthly reports, for statistics", () => {
     const store = new Store(":memory:");
     store.addPrReminder("p1", "c1", "2026-11-01T00:00:00Z");

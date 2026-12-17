@@ -33,6 +33,17 @@ export interface PrActivity {
   closed: { by: string; at: string } | null;
 }
 
+/** An open pull request, as the pulls list gives it. */
+export interface OpenPr {
+  number: number;
+  title: string;
+  url: string;
+  draft: boolean;
+  /** GitHub login. */
+  author: string;
+  createdAt: string;
+}
+
 export interface GitHubApi {
   /** Id and current name of a repository, following renames; null if it is missing or hidden. */
   repository(repo: string): Promise<{ id: number; fullName: string } | null>;
@@ -50,6 +61,8 @@ export interface GitHubApi {
   duplicateOf(repo: string, number: number): Promise<number | null>;
   /** State, reviews and author activity of a pull request; null if it is not one, or is gone. */
   pullRequestActivity(repo: string, number: number): Promise<PrActivity | null>;
+  /** Open pull requests of a repository, bots' excluded. */
+  openPullRequests(repo: string): Promise<OpenPr[]>;
 }
 
 interface GhActor {
@@ -128,6 +141,19 @@ export class GitHub implements GitHubApi {
     } catch (err) {
       if (err instanceof HttpError && (err.status === 404 || err.status === 410)) return { kind: "deleted" };
       throw err;
+    }
+  }
+
+  async openPullRequests(repo: string): Promise<OpenPr[]> {
+    const out: OpenPr[] = [];
+    for (let page = 1; ; page++) {
+      const batch = await this.get<Array<{ number: number; title: string; html_url: string; draft?: boolean; user: GhActor; created_at: string }>>(
+        `/repos/${repo}/pulls?state=open&per_page=100&page=${page}`,
+      );
+      for (const pr of batch)
+        if (!isBot(pr.user))
+          out.push({ number: pr.number, title: pr.title, url: pr.html_url, draft: !!pr.draft, author: pr.user.login, createdAt: pr.created_at });
+      if (batch.length < 100) return out;
     }
   }
 
