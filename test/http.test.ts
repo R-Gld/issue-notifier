@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchJson, HttpError, RateLimitError } from "../src/http.ts";
+import { fetchJson, HttpError, RateLimitError, type HttpCache } from "../src/http.ts";
 import { mockFetch, on } from "./fetch-mock.ts";
 
 beforeEach(() => {
@@ -23,6 +23,48 @@ async function settle<T>(p: Promise<T>): Promise<T> {
   if (!r.ok) throw r.e;
   return r.v;
 }
+
+/** An in-memory cache, recording what was reused. */
+function memoryCache(): HttpCache & { entries: Map<string, { etag: string; body: string }>; reuses: string[] } {
+  const entries = new Map<string, { etag: string; body: string }>();
+  const reuses: string[] = [];
+  return { entries, reuses, get: (u) => entries.get(u) ?? null, set: (u, etag, body) => entries.set(u, { etag, body }), reused: (u) => reuses.push(u) };
+}
+
+describe("conditional requests", () => {
+  it("keeps a response with its ETag, then asks whether it changed and reuses it when not", async () => {
+    const cache = memoryCache();
+    const { calls } = mockFetch(
+      on("GET", "/a", (call) => (call.headers["if-none-match"] === 'W/"v1"' ? { status: 304 } : { body: { x: 1 }, headers: { ETag: 'W/"v1"' } })),
+    );
+    expect(await fetchJson("https://h/a", { headers: { Authorization: "Bearer t" } }, 3, cache)).toEqual({ x: 1 });
+    expect(calls[0]!.headers["if-none-match"]).toBeUndefined();
+    expect(cache.entries.get("https://h/a")).toEqual({ etag: 'W/"v1"', body: '{"x":1}' });
+    expect(await fetchJson("https://h/a", { headers: { Authorization: "Bearer t" } }, 3, cache)).toEqual({ x: 1 });
+    // The request's own headers are kept along the condition.
+    expect(calls[1]!.headers).toMatchObject({ "if-none-match": 'W/"v1"', authorization: "Bearer t" });
+    expect(cache.reuses).toEqual(["https://h/a"]);
+  });
+
+  it("replaces a response that changed, and keeps none without an ETag", async () => {
+    const cache = memoryCache();
+    cache.set("https://h/a", '"old"', '{"x":0}');
+    mockFetch(on("GET", "/a", { body: { x: 2 }, headers: { ETag: '"new"' } }), on("GET", "/b", { body: { y: 1 } }));
+    expect(await fetchJson("https://h/a", {}, 3, cache)).toEqual({ x: 2 });
+    expect(cache.entries.get("https://h/a")).toEqual({ etag: '"new"', body: '{"x":2}' });
+    expect(await fetchJson("https://h/b", {}, 3, cache)).toEqual({ y: 1 });
+    expect(cache.entries.has("https://h/b")).toBe(false);
+    expect(cache.reuses).toEqual([]);
+  });
+
+  it("keeps nothing of errors, and takes a 304 nothing was kept for as one", async () => {
+    const cache = memoryCache();
+    mockFetch(on("GET", "/gone", { status: 404, body: "nope", headers: { ETag: '"e"' } }), on("GET", "/odd", { status: 304 }));
+    await expect(settle(fetchJson("https://h/gone", {}, 3, cache))).rejects.toMatchObject({ status: 404 });
+    await expect(settle(fetchJson("https://h/odd", {}, 3, cache))).rejects.toMatchObject({ status: 304 });
+    expect(cache.entries.size).toBe(0);
+  });
+});
 
 describe("fetchJson", () => {
   it("parses JSON and tolerates empty bodies", async () => {

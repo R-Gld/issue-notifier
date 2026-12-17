@@ -36,14 +36,37 @@ function rateLimit(res: Response, body: string, url: string): RateLimitError | n
 
 const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
 
-/** fetch returning parsed JSON, retrying network errors and 5xx/429 up to 3 attempts. */
-export async function fetchJson<T>(url: string, init: RequestInit, attempts = 3): Promise<T> {
+/** Responses kept with their ETag, by URL, to ask the server only whether they changed. */
+export interface HttpCache {
+  get(url: string): { etag: string; body: string } | null;
+  set(url: string, etag: string, body: string): void;
+  /** Called when the server answered that the kept response is still current. */
+  reused(url: string): void;
+}
+
+const parse = <T>(text: string) => (text ? JSON.parse(text) : null) as T;
+
+/**
+ * fetch returning parsed JSON, retrying network errors and 5xx/429 up to 3 attempts. With a
+ * cache, a response already kept is asked for conditionally: an unchanged one (304) is free on
+ * GitHub's rate limit.
+ */
+export async function fetchJson<T>(url: string, init: RequestInit, attempts = 3, cache?: HttpCache): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+      const kept = cache?.get(url) ?? null;
+      const headers = new Headers(init.headers);
+      if (kept) headers.set("If-None-Match", kept.etag);
+      const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(15_000) });
+      if (res.status === 304 && kept) {
+        cache!.reused(url);
+        return parse<T>(kept.body);
+      }
       const text = await res.text();
       if (!res.ok) throw rateLimit(res, text, url) ?? new HttpError(res.status, text, url);
-      return (text ? JSON.parse(text) : null) as T;
+      const etag = res.headers.get("etag");
+      if (cache && etag) cache.set(url, etag, text);
+      return parse<T>(text);
     } catch (err) {
       const retryable = !(err instanceof HttpError) || (RETRYABLE.has(err.status) && !(err instanceof RateLimitError));
       if (!retryable || attempt >= attempts) throw err;

@@ -69,6 +69,8 @@ interface ThreadRecord extends Omit<ThreadRow, "snapshot" | "historyDone"> {
 }
 
 const key = (repo: string) => repo.toLowerCase();
+const HTTP_CACHE_KEEP_MS = 7 * 86_400_000;
+const HTTP_CACHE_PRUNE_EVERY_MS = 3_600_000;
 
 export class Store {
   private readonly db: Database.Database;
@@ -147,6 +149,12 @@ export class Store {
       CREATE TABLE IF NOT EXISTS chat_cursors (
         channel_id TEXT PRIMARY KEY,
         since INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS http_cache (
+        url TEXT PRIMARY KEY,
+        etag TEXT NOT NULL,
+        body TEXT NOT NULL,
+        used_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS deliveries (
         id TEXT PRIMARY KEY,
@@ -442,6 +450,26 @@ export class Store {
   forgetDelivery(id: string): void {
     this.db.prepare(`DELETE FROM deliveries WHERE id = ?`).run(id);
   }
+
+  /** A kept GitHub response, marked as used. */
+  httpCached(url: string): { etag: string; body: string } | null {
+    const row = this.db.prepare(`SELECT etag, body FROM http_cache WHERE url = ?`).get(url) as { etag: string; body: string } | undefined;
+    if (!row) return null;
+    this.db.prepare(`UPDATE http_cache SET used_at = ? WHERE url = ?`).run(Date.now(), url);
+    return row;
+  }
+
+  /** Keeps a GitHub response; those unused for a week are dropped, at most once an hour. */
+  setHttpCached(url: string, etag: string, body: string): void {
+    const now = Date.now();
+    this.db
+      .prepare(`INSERT INTO http_cache (url, etag, body, used_at) VALUES (?, ?, ?, ?) ON CONFLICT (url) DO UPDATE SET etag = excluded.etag, body = excluded.body, used_at = excluded.used_at`)
+      .run(url, etag, body, now);
+    if (now - this.httpCachePruned < HTTP_CACHE_PRUNE_EVERY_MS) return;
+    this.httpCachePruned = now;
+    this.db.prepare(`DELETE FROM http_cache WHERE used_at < ?`).run(now - HTTP_CACHE_KEEP_MS);
+  }
+  private httpCachePruned = 0;
 
   close(): void {
     this.db.close();

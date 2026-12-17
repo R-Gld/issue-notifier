@@ -1,5 +1,6 @@
 import { isBot, toSnapshot, type GhIssue, type HistoryEvent, type IssueSnapshot, type LinkedPr, type PrState } from "./domain.ts";
-import { fetchJson, HttpError } from "./http.ts";
+import { fetchJson, HttpError, type HttpCache } from "./http.ts";
+import { log } from "./log.ts";
 
 export type IssueLookup =
   | { kind: "issue"; issue: IssueSnapshot }
@@ -101,11 +102,27 @@ interface GhTimelineEvent {
 export class GitHub implements GitHubApi {
   private readonly base = "https://api.github.com";
 
-  /** PRs are only linked when they belong to one of `repos`, read on each use: a rename updates it. */
+  /** Requests sent since the last `logUsage`, and how many of them were answered "unchanged". */
+  private usage = { requests: 0, unchanged: 0 };
+  private readonly cache: HttpCache | undefined;
+
+  /**
+   * PRs are only linked when they belong to one of `repos`, read on each use: a rename updates it.
+   * With `cache`, REST reads are conditional: unchanged answers do not count on the rate limit.
+   */
   constructor(
     private readonly repos: () => readonly string[],
     private readonly token?: string,
-  ) {}
+    cache?: Omit<HttpCache, "reused">,
+  ) {
+    this.cache = cache && { get: (u) => cache.get(u), set: (u, e, b) => cache.set(u, e, b), reused: () => this.usage.unchanged++ };
+  }
+
+  /** Logs the requests sent since the previous call, unchanged answers (free) apart. */
+  logUsage(): void {
+    log.info("GitHub REST requests in the last hour", { ...this.usage, counted: this.usage.requests - this.usage.unchanged });
+    this.usage = { requests: 0, unchanged: 0 };
+  }
 
   private headers(): Record<string, string> {
     return {
@@ -117,7 +134,10 @@ export class GitHub implements GitHubApi {
   }
 
   private get<T>(path: string, init: RequestInit = {}): Promise<T> {
-    return fetchJson<T>(`${this.base}${path}`, { ...init, headers: this.headers() });
+    this.usage.requests++;
+    // Reads `since` a moving date are never asked twice: not worth keeping.
+    const cache = path.includes("since=") ? undefined : this.cache;
+    return fetchJson<T>(`${this.base}${path}`, { ...init, headers: this.headers() }, 3, cache);
   }
 
   async repository(repo: string): Promise<{ id: number; fullName: string } | null> {

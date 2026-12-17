@@ -104,6 +104,8 @@ The repository's `compose.yml` is the same as above, plus `build: .`.
    - `KCHAT_TOKEN`: the bot token.
    - `GITHUB_WEBHOOK_SECRET`: a random value, e.g. `openssl rand -hex 32`. Leave it empty to run without webhooks.
    - `GITHUB_TOKEN`: for public repositories, a classic token with no scope or a fine-grained token with read-only access to public repositories. For **private repositories** it is required: a fine-grained token with read-only *Issues*, *Pull requests* and *Metadata* permissions on those repositories (or a classic token with the `repo` scope). Without a token, the GitHub API limit is 60 requests per hour, which the history replay exhausts quickly, and duplicate resolution ("Doublon de #N") is disabled. **Write down its expiry date**: an expired token only shows up in the logs.
+
+     GitHub's limit (5,000 requests per hour) belongs to the **account**, shared by all its tokens: a token of your own account shares it with your own use of GitHub (CLI, IDE…). For a separate limit, use a token of a dedicated (machine) account. The bot keeps GitHub's answers with their ETag, in its database, and asks again only whether they changed: an unchanged answer (304) does not count on the limit, which spares most of the hourly follow-up. Each hour, the logs tell how many requests were sent and how many counted (`GitHub REST requests in the last hour`).
 4. **Start**: see [Installation](#installation). The service checks every channel at startup and exits if one cannot be found. On first start, a thread is created for every open issue. It listens on `127.0.0.1:3080`.
 5. **Reverse proxy** (Apache example, as root):
    ```sh
@@ -244,7 +246,7 @@ To set it up:
 2. Put the token in `.env` as `KCHAT_COMMAND_TOKEN`, and restart. For aliases (say `/desktop-pr-status` as well), add a command per trigger word, same URL, and list their tokens, comma-separated: `KCHAT_COMMAND_TOKEN=token1,token2`. They all do the same.
 3. Expose `/kchat/command` in the reverse proxy (see `deploy/apache-vhost.conf`).
 
-The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR.
+The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR, free when the PR did not change (see `GITHUB_TOKEN`).
 
 ### Running without webhooks
 

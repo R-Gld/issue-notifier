@@ -16,6 +16,7 @@ const kchat = new KChat(config.kchat);
 const github = new GitHub(
   () => config.repos.map((r) => r.repo),
   config.github.token,
+  { get: (url) => store.httpCached(url), set: (url, etag, body) => store.setHttpCached(url, etag, body) },
 );
 const icons = await resolveIcons(config.icons, kchat);
 const prs = config.pullRequests ? new PrFollowUp(config, store, kchat, github, { icons }) : undefined;
@@ -50,6 +51,8 @@ void notifier.enqueue("startup reconcile", () => notifier.reconcile());
 const cron = new Cron(config.reconcile.cron, { timezone: config.reconcile.timezone }, () => {
   void notifier.enqueue("scheduled reconcile", () => notifier.reconcile());
 });
+// How many requests counted on the rate limit, once an hour.
+const usage = setInterval(() => github.logUsage(), 3_600_000);
 log.info("reconcile scheduled", { cron: config.reconcile.cron, timezone: config.reconcile.timezone, next: cron.nextRun() });
 
 // Startup only refreshes reactions: reminders wait for the schedule (office hours by default).
@@ -76,6 +79,7 @@ function shutdown(signal: string) {
   cron.stop();
   prCron?.stop();
   reportCron?.stop();
+  clearInterval(usage);
   server.close(() => {
     store.close();
     process.exit(0);
