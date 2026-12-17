@@ -8,7 +8,7 @@ export interface Call {
   redirect?: RequestRedirect;
 }
 
-type Reply = { status?: number; body?: unknown } | Error;
+type Reply = { status?: number; body?: unknown; headers?: Record<string, string> } | Error;
 type Route = (call: Call) => Reply | undefined;
 
 /**
@@ -31,7 +31,7 @@ export function mockFetch(...routes: Route[]) {
       if (reply instanceof Error) throw reply;
       if (reply) {
         const body = reply.body === undefined ? null : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
-        return new Response(body, { status: reply.status ?? 200 });
+        return new Response(body, { status: reply.status ?? 200, headers: reply.headers });
       }
     }
     throw new Error(`unexpected request ${call.method} ${call.url}`);

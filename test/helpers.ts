@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { buildConfig, type Config } from "../src/config.ts";
 import type { GhIssue, HistoryEvent, IssueSnapshot, LinkedPr } from "../src/domain.ts";
-import type { GitHubApi, IssueLookup, PrActivity } from "../src/github.ts";
+import type { GitHubApi, IssueLookup, OpenPr, PrActivity } from "../src/github.ts";
 import { PostMissingError, type Chat, type ChatPost } from "../src/kchat.ts";
 
 export const REPO = "acme/widgets";
@@ -233,6 +233,13 @@ export class FakeGitHub implements GitHubApi {
 
   /** Pull request activity by `repo#number`; unlisted ones are not found. */
   activity = new Map<string, PrActivity>();
+
+  /** Open pull requests by repository (lower case). */
+  openPrs = new Map<string, OpenPr[]>();
+
+  async openPullRequests(repo: string): Promise<OpenPr[]> {
+    return this.openPrs.get(repo.toLowerCase()) ?? [];
+  }
 
   async pullRequestActivity(repo: string, number: number): Promise<PrActivity | null> {
     return this.activity.get(`${repo.toLowerCase()}#${number}`) ?? null;

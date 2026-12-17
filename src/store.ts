@@ -364,6 +364,21 @@ export class Store {
     ).map(toPrPost);
   }
 
+  /** Repositories whose PRs were ever announced in a channel. */
+  prRepos(channelId: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT repo FROM pr_posts WHERE channel_id = ? ORDER BY repo`).all(channelId) as Array<{ repo: string }>).map((r) => r.repo);
+  }
+
+  /** The oldest announcement known in a channel: what the follow-up knows starts there. */
+  firstAnnouncedAt(channelId: string): string | null {
+    return (this.db.prepare(`SELECT MIN(announced_at) AS at FROM pr_posts WHERE channel_id = ?`).get(channelId) as { at: string | null }).at;
+  }
+
+  /** Whether a pull request was ever announced, in any channel, followed or not. */
+  prAnnounced(repo: string, number: number): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM pr_posts WHERE repo = ? AND number = ? LIMIT 1`).get(key(repo), number);
+  }
+
   /** Records a 🆙 posted under an announcement. */
   addPrReminder(postId: string, channelId: string, at: string): void {
     this.db.prepare(`INSERT INTO pr_reminders (post_id, channel_id, at) VALUES (?, ?, ?)`).run(postId, channelId, at);

@@ -197,6 +197,10 @@ It takes one optional argument:
 
 Anything else gets the usage, only to whoever typed it. GitHub is asked about 8 PRs at a time.
 
+Every view ends with the open PRs **not announced yet**, drafts included, when there are any: one's own, or everyone's in the team view. They are looked for in the repositories announced in the PR channels, among those opened since the oldest announcement the follow-up knows (an older one may have been announced before it started).
+
+When GitHub's rate limit is reached, the direct message says so, with the time requests are allowed again.
+
 #### Monthly report
 
 On the first business day of each month at 9:00 (reconcile timezone), each PR channel gets the past month's statistics, against the month before:

@@ -312,6 +312,26 @@ describe("GitHub polling helpers", () => {
       });
     });
 
+    it("lists open pull requests, page after page, bots left out", async () => {
+      const pull = (n: number, extra: Record<string, unknown> = {}) => ({
+        number: n,
+        title: `PR ${n}`,
+        html_url: `https://github.com/Acme/Widgets/pull/${n}`,
+        user: actor("rob-dev"),
+        created_at: "2026-12-01T00:00:00Z",
+        ...extra,
+      });
+      const { calls } = mockFetch(
+        on("GET", "/pulls?state=open&per_page=100&page=1", { body: [pull(1, { draft: true }), pull(2, { user: actor("dependabot[bot]", "Bot") }), ...Array.from({ length: 98 }, (_, i) => pull(10 + i))] }),
+        on("GET", "/pulls?state=open&per_page=100&page=2", { body: [pull(3)] }),
+      );
+      const open = await gh.openPullRequests(REPO);
+      expect(open).toHaveLength(100);
+      expect(open[0]).toEqual({ number: 1, title: "PR 1", url: "https://github.com/Acme/Widgets/pull/1", draft: true, author: "rob-dev", createdAt: "2026-12-01T00:00:00Z" });
+      expect(open.at(-1)).toMatchObject({ number: 3, draft: false });
+      expect(calls).toHaveLength(2);
+    });
+
     it("tells who turned auto-merge on, while it stays on", async () => {
       const ev = (event: string, login: string, at: string) => ({ event, actor: actor(login), created_at: at });
       const timelines: Record<string, object[]> = {
