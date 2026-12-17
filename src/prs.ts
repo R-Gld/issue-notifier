@@ -3,13 +3,14 @@ import type { GitHubApi, PrActivity } from "./github.ts";
 import { messages, type PrWait } from "./i18n.ts";
 import { CUSTOM_EMOJIS, EMOJI_ICONS, ensureEmoji, reactionName, readImage, type Icons } from "./icons.ts";
 import { PostMissingError, type Chat, type ChatPost } from "./kchat.ts";
-import { RateLimitError } from "./http.ts";
+import { HttpError, RateLimitError } from "./http.ts";
 import { log } from "./log.ts";
 import { isFirstBusinessDay, monthOf, personStats, renderPersonStats, renderTeamStats, teamStats, zonedDate, zonedMidnight, type PrFacts } from "./prstats.ts";
 import { plain } from "./render.ts";
 import type { PrPostRow, Store } from "./store.ts";
 
 const PR_LINK = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i;
+const PR_LINKS = new RegExp(PR_LINK.source, "gi");
 /** `@name` mentions; the lookbehind skips e-mail addresses. */
 const MENTION = /(?<![\w@])@([a-z0-9][a-z0-9._-]*)/gi;
 const BROADCAST = new Set(["all", "channel", "here"]);
@@ -21,13 +22,19 @@ const prLink = (pr: { url: string }) => {
   return `[${m ? `${m[1]}#${m[2]}` : pr.url}](${pr.url})`;
 };
 
-/** An announcement of one of the channel's repositories; null for any other post. */
-function announcementIn(channel: PrChannelConfig, message: string): ReturnType<typeof parseAnnouncement> {
-  const parsed = parseAnnouncement(message);
-  return parsed && (!channel.repos || channel.repos.includes(parsed.repo.toLowerCase())) ? parsed : null;
+/** Every pull request a message links to, in order, without duplicates. */
+export function prLinks(message: string): Array<{ repo: string; number: number }> {
+  const seen = new Set<string>();
+  return [...message.matchAll(PR_LINKS)].flatMap((m) => {
+    const link = { repo: m[1]!.toLowerCase(), number: Number(m[2]) };
+    const key = `${link.repo}#${link.number}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [link];
+  });
 }
 
-/** The pull request an announcement is about (its first GitHub PR link), and who it asks. */
+/** The pull request an announcement is about (its first GitHub PR link), and who it asks. See also `announcement`. */
 export function parseAnnouncement(message: string): { repo: string; number: number; mentions: string[] } | null {
   const link = PR_LINK.exec(message);
   if (!link) return null;
@@ -248,8 +255,34 @@ export class PrFollowUp {
     this.store.setChatCursor(channelId, cursor);
   }
 
+  /**
+   * The PR a post announces among the channel's repositories, and who it asks; null for any other
+   * post. A post linking to several PRs ("follows up on your PR …") announces the poster's own:
+   * the first whose GitHub author is them, else the first link.
+   */
+  private async announcement(channel: PrChannelConfig, post: ChatPost): Promise<ReturnType<typeof parseAnnouncement>> {
+    const parsed = parseAnnouncement(post.message);
+    const links = prLinks(post.message).filter((l) => !channel.repos || channel.repos.includes(l.repo));
+    if (!parsed || !links.length) return null;
+    if (links.length > 1) {
+      const poster = (await this.chat.username(post.userId)).toLowerCase();
+      for (const link of links) {
+        // A link to a PR GitHub does not know (or not to the bot) is nobody's.
+        const author = await this.github.pullRequestPeople(link.repo, link.number).then(
+          (p) => p.author,
+          (err: unknown) => {
+            if (err instanceof HttpError && err.status === 404) return null;
+            throw err;
+          },
+        );
+        if (author && this.config.team.get(author.toLowerCase())?.toLowerCase() === poster) return { ...parsed, ...link };
+      }
+    }
+    return { ...parsed, ...links[0]! };
+  }
+
   private async record(channel: PrChannelConfig, channelId: string, post: ChatPost, firstScan: boolean): Promise<void> {
-    const parsed = post.deleteAt ? null : announcementIn(channel, post.message);
+    const parsed = post.deleteAt ? null : await this.announcement(channel, post);
     if (!parsed) {
       if (this.store.prPost(post.id)) this.store.deletePrPost(post.id);
       return;
@@ -583,7 +616,7 @@ export class PrFollowUp {
         .filter((p) => p.createAt >= since && !p.rootId && !p.type && !p.deleteAt && p.userId !== me)
         .sort((a, b) => a.createAt - b.createAt);
       for (const post of history) {
-        const parsed = announcementIn(channel, post.message);
+        const parsed = await this.announcement(channel, post);
         const key = parsed && `${parsed.repo.toLowerCase()}#${parsed.number}`;
         if (!parsed || !key || seen.has(key)) continue;
         seen.add(key);

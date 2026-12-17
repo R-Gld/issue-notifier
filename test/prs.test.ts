@@ -3,7 +3,8 @@ import type { PrActivity } from "../src/github.ts";
 import { EMOJI_ICONS, GITHUB_EMOJIS, type Icons } from "../src/icons.ts";
 import { RateLimitError } from "../src/http.ts";
 import { Notifier } from "../src/notifier.ts";
-import { addBusinessDays, businessDaysBetween, desiredReactions, mapLimit, parseAnnouncement, PrFollowUp, turn, verdict } from "../src/prs.ts";
+import { HttpError } from "../src/http.ts";
+import { addBusinessDays, businessDaysBetween, desiredReactions, mapLimit, parseAnnouncement, PrFollowUp, prLinks, turn, verdict } from "../src/prs.ts";
 import { Store } from "../src/store.ts";
 import { FakeChat, FakeGitHub, REPO, testConfig } from "./helpers.ts";
 
@@ -50,6 +51,15 @@ describe("parseAnnouncement", () => {
       "https://github.com/a/b/pull/1 (@jane.doe), @Rob.Dev: @rob.dev. @jane.doe! @all @channel @here @ x@y.z @-nope",
     );
     expect(parsed!.mentions).toEqual(["jane.doe", "rob.dev"]);
+  });
+
+  it("lists every PR linked, once each, in order", () => {
+    expect(prLinks("[a](https://github.com/Acme/W/pull/2) https://github.com/acme/w/pull/1 https://github.com/acme/w/pull/2/files https://github.com/acme/x/pull/2")).toEqual([
+      { repo: "acme/w", number: 2 },
+      { repo: "acme/w", number: 1 },
+      { repo: "acme/x", number: 2 },
+    ]);
+    expect(prLinks("nothing")).toEqual([]);
   });
 
   it("ignores messages without a PR link", () => {
@@ -1293,6 +1303,66 @@ describe("PrFollowUp, edge cases", () => {
       const status = await prs.status("rob.dev");
       expect(status).toContain("**Pas encore annoncées** (1)\n- 🟢 [gadgets#5](https://github.com/acme/gadgets/pull/5) PR 5");
       expect(status).not.toContain("elsewhere");
+    });
+  });
+
+  describe("announcements linking several PRs", () => {
+    const team = { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev" } };
+    const message = `:wave: @alice.dev\nFollows up on your PR [feat](${PR(1)})\n:arrow_right: [refactor](${PR(2)})`;
+    beforeEach(() => {
+      github.prPeople.set(`${REPO}#1`, { author: "alice-dev", closedBy: null });
+      github.prPeople.set(`${REPO}#2`, { author: "Rob-Dev", closedBy: null });
+      setPr(1, { author: "alice-dev", state: "merged", closed: { by: "alice-dev", at: at(MONDAY - DAY) } });
+      setPr(2, {});
+    });
+
+    it("follows the poster's own PR, wherever it comes", async () => {
+      const prs = setup({}, team);
+      const post = chat.say(CHANNEL, "u-rob", message, MONDAY);
+      await prs.sweep({ remind: false });
+      expect(store.prPost(post.id)).toMatchObject({ repo: REPO, number: 2, mentions: ["alice.dev"] });
+      expect(await prs.status("rob.dev")).toContain("💬 [le thread](https://chat.example.com/acme/pl/msg1)");
+      // Statistics read the same PR: rob's, merged since.
+      setPr(2, { state: "merged", closed: { by: "rob-dev", at: at(MONDAY + 1000) } });
+      now = new Date(MONDAY + DAY);
+      expect(await prs.personalStats("rob.dev")).toContain("| Tes PR mergées | 1 ");
+    });
+
+    it("falls back on the first link when none is the poster's, skipping PRs GitHub does not know", async () => {
+      github.prPeople.set(`${REPO}#1`, new HttpError(404, "Not Found", "/repos/acme/widgets/issues/1"));
+      const post = chat.say(CHANNEL, "u-jane", message, MONDAY);
+      await setup({}, team).sweep({ remind: false });
+      expect(store.prPost(post.id)).toMatchObject({ number: 1 });
+    });
+
+    it("reads the post again later when GitHub cannot tell yet", async () => {
+      github.prPeople.set(`${REPO}#1`, new HttpError(500, "boom", "/repos/acme/widgets/issues/1"));
+      const post = chat.say(CHANNEL, "u-rob", message, MONDAY);
+      const prs = setup({}, team);
+      await prs.sweep({ remind: false });
+      expect(store.prPost(post.id)).toBeNull();
+      github.prPeople.set(`${REPO}#1`, { author: "alice-dev", closedBy: null });
+      await prs.sweep({ remind: false });
+      expect(store.prPost(post.id)).toMatchObject({ number: 2 });
+    });
+
+    it("only weighs the channel's repositories, without asking GitHub about a single one", async () => {
+      github.prPeople.set(`${REPO}#1`, new HttpError(500, "never asked", ""));
+      const post = chat.say(CHANNEL, "u-jane", `see https://github.com/acme/elsewhere/pull/9 then ${PR(1)}`, MONDAY);
+      await setup({ channels: [{ channel: "desktop-prs", repos: [REPO] }] }, team).sweep({ remind: false });
+      expect(store.prPost(post.id)).toMatchObject({ number: 1 });
+    });
+
+    it("follows the right PR once the announcement is edited", async () => {
+      const prs = setup({}, team);
+      github.prPeople.set(`${REPO}#2`, { author: "alice-dev", closedBy: null });
+      const post = chat.say(CHANNEL, "u-rob", message, MONDAY);
+      await prs.sweep({ remind: false });
+      expect(store.prPost(post.id)).toMatchObject({ number: 1, done: true });
+      github.prPeople.set(`${REPO}#2`, { author: "rob-dev", closedBy: null });
+      Object.assign(chat.channelLog.find((p) => p.id === post.id)!, { message: `${message} `, updateAt: MONDAY + 1000 });
+      await prs.sweep({ remind: false });
+      expect(store.prPost(post.id)).toMatchObject({ number: 2, done: false });
     });
   });
 
