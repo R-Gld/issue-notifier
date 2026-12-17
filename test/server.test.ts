@@ -171,7 +171,7 @@ describe("PR status slash command", () => {
   beforeEach(async () => {
     vi.spyOn(process.stdout, "write").mockReturnValue(true);
     prs = new PrFollowUp(testConfig({ pullRequests: { channels: ["desktop-prs"] } }), store, chat, new FakeGitHub());
-    const server = createApp({ secret: SECRET, notifier, store, command: { token: TOKEN, prs } });
+    const server = createApp({ secret: SECRET, notifier, store, command: { tokens: ["alias-token", TOKEN], prs } });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     stop = () => server.close();
@@ -197,6 +197,12 @@ describe("PR status slash command", () => {
     // Without the command's name, the usage names the usual one.
     const usage = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", text: "?" });
     expect(((await usage.json()) as { text: string }).text).toContain("`/desktop-pr-status équipe`");
+  });
+
+  it("accepts the token of every command running it", async () => {
+    const res = await ask({ token: "alias-token", user_id: "u-jane", user_name: "jane.doe", command: "/pr-status", text: "" });
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane" }));
   });
 
   it("refuses wrong or missing tokens, and requests without a user", async () => {

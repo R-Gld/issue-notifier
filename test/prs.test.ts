@@ -1252,6 +1252,50 @@ describe("PrFollowUp, edge cases", () => {
     });
   });
 
+  describe("a channel's repositories", () => {
+    const OTHER = "https://github.com/acme/elsewhere/pull/9";
+    const scoped = () => setup({ channels: [{ channel: "desktop-prs", repos: [REPO, "acme/gadgets"] }] });
+
+    it("follows the announcements of the channel's repositories only, statistics included", async () => {
+      const prs = scoped();
+      const mine = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      const other = chat.say(CHANNEL, "u-rob", `${OTHER} @jane.doe`, MONDAY);
+      setPr(1, { reviews: [review("alice-dev", "approved", at(MONDAY + 1000))] });
+      github.activity.set("acme/elsewhere#9", activity({ author: "rob-dev", state: "merged", closed: { by: "rob-dev", at: at(MONDAY + 2000) } }));
+      await prs.sweep({ remind: false });
+      expect(store.prPost(other.id)).toBeNull();
+      expect(chat.reactionsOf(other.id)).toEqual([]);
+      expect(chat.reactionsOf(mine.id)).toEqual(["white_check_mark"]);
+      // Its merged PR elsewhere does not count.
+      expect(await prs.personalStats("rob.dev")).toContain("| Tes PR mergées | 0 = | 0 |");
+    });
+
+    it("stops following what it recorded before its repositories were set", async () => {
+      const other = chat.say(CHANNEL, "u-rob", OTHER, MONDAY);
+      // A later post: the next scan reads on from there, not the announcement again.
+      chat.say(CHANNEL, "u-rob", "hello", MONDAY + 1000);
+      github.activity.set("acme/elsewhere#9", activity({ author: "rob-dev" }));
+      await setup().sweep({ remind: false });
+      expect(store.activePrPosts(CHANNEL).map((p) => p.postId)).toEqual([other.id]);
+      await scoped().sweep({ remind: false });
+      expect(store.activePrPosts(CHANNEL)).toEqual([]);
+    });
+
+    it("looks for unannounced PRs in its repositories, even never announced ones", async () => {
+      const prs = scoped();
+      chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      setPr(1, {});
+      await prs.sweep({ remind: false });
+      const open = (n: number, repo: string) => ({ number: n, title: `PR ${n}`, url: `https://github.com/${repo}/pull/${n}`, draft: false, author: "rob-dev", createdAt: at(MONDAY + DAY) });
+      github.openPrs.set("acme/gadgets", [open(5, "acme/gadgets")]);
+      github.openPrs.set("acme/elsewhere", [open(9, "acme/elsewhere")]);
+      now = new Date(MONDAY + 2 * DAY);
+      const status = await prs.status("rob.dev");
+      expect(status).toContain("**Pas encore annoncées** (1)\n- 🟢 [gadgets#5](https://github.com/acme/gadgets/pull/5) PR 5");
+      expect(status).not.toContain("elsewhere");
+    });
+  });
+
   describe("statistics", () => {
     // Tuesday 1 December, the first business day of the month, 10:00 in Zurich.
     const DEC_1 = Date.parse("2026-12-01T09:00:00Z");

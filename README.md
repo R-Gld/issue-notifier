@@ -162,13 +162,16 @@ In channels where people announce their pull requests by hand, the bot can follo
 
 ```yaml
 pullRequests:
-  channels: [desktop-prs]           # or { channel, kchatTeam, locale } objects
+  channels:
+    - channel: desktop-prs          # or just its name
+      repos: [my-org/desktop]       # the repositories it announces (default: any)
+      # kchatTeam, locale: as for repositories
   remindAfterDays: 5                # business days without progress before 🆙 (default 5)
   cron: "0 9-17 * * 1-5"            # when reminders may be posted (default: hourly, office hours)
   lookbackDays: 30                  # how far back the first scan reads (default 30)
 ```
 
-- **Announcements**: any root post with a link `https://github.com/<owner>/<repo>/pull/<n>` (the first one counts), from anyone but the bot. The people it `@mentions` are taken as the reviewers asked. Edited announcements are reread, deleted ones forgotten. The bot must be a **member of the channel**, private or not, to read it and react.
+- **Announcements**: any root post with a link `https://github.com/<owner>/<repo>/pull/<n>` (the first one counts), from anyone but the bot. With `repos`, only links to those repositories count: others are ignored, and those followed before `repos` was set are dropped. `repos` also tells where to look for PRs [not announced yet](#pr-status-command); without it, the repositories announced so far. The people it `@mentions` are taken as the reviewers asked. Edited announcements are reread, deleted ones forgotten. The bot must be a **member of the channel**, private or not, to read it and react.
 - **Reactions** on the announcement show where reviews stand: reviewed (comments only), changes requested or approved (one change request outweighs approvals; each reviewer counts by their last verdict), then merged or closed. With `icons: github` they are custom emojis (`reviewed`, `gh-pr-changes-requested`, `gh-pr-approved`, `gh-git-merge`, `gh-git-pull-request-closed`); with standard emojis 👀 ✏️ ✅ 🟣 🔴. `reviewed` is not prefixed: a `reviewed` emoji the team already uses is reused as is, so the bot's reaction adds to it instead of showing a look-alike next to it. Any of these emojis deleted later is created again, from its shipped image, the next time the bot reacts with it. The bot only removes its own reactions.
 - **Thread replies**: each approval (`✅ Approved by **alice**`), auto-merge being turned on (`⏩ Auto-merge enabled by **bob**`), then the merge or closing (`Merged by **bob**`), is also posted in the announcement's thread, mentioning nobody: the thread tells the PR's story. Only what happens after the announcement is posted, and after the bot started following it: the first scan, and announcements followed before this existed, post nothing of the past. Comments and change requests only show as reactions.
 - **🆙**: when the PR has waited `remindAfterDays` business days (weekends skipped), the bot replies 🆙 in the announcement's thread, mentioning whoever it waits on, then again every `remindAfterDays` while nothing moves:
@@ -181,7 +184,7 @@ pullRequests:
 
 #### PR status command
 
-A slash command, for instance `/desktop-pr-status`, sends whoever types it a direct message listing the followed PRs (announced in the `pullRequests` channels, still open):
+A slash command, for instance `/pr-status`, sends whoever types it a direct message listing the followed PRs (announced in the `pullRequests` channels, still open):
 
 - **To review**: those waiting on them as a reviewer (asked in the announcement, or requested on GitHub and listed in `team`), with how long they have waited;
 - **Yours**: their own (by `team`, or as the announcer), with where each stands: waiting for a review, comments to address, approved and ready to merge, draft.
@@ -190,10 +193,10 @@ It takes one optional argument:
 
 | Command | Direct message |
 |---|---|
-| `/desktop-pr-status` | your PRs, as above |
-| `/desktop-pr-status @someone` | the same for someone else, in the third person (an unknown username says so) |
-| `/desktop-pr-status team` (or `équipe`, `all`, `tous`) | every followed PR, by whom it waits on: reviewers (with who), authors (with who), then drafts |
-| `/desktop-pr-status stats` | your [statistics](#monthly-report), this month so far against the last: your PRs merged, how long they waited for a first review and until merged, your reviews and your share of the team's |
+| `/pr-status` | your PRs, as above |
+| `/pr-status @someone` | the same for someone else, in the third person (an unknown username says so) |
+| `/pr-status team` (or `équipe`, `all`, `tous`) | every followed PR, by whom it waits on: reviewers (with who), authors (with who), then drafts |
+| `/pr-status stats` | your [statistics](#monthly-report), this month so far against the last: your PRs merged, how long they waited for a first review and until merged, your reviews and your share of the team's |
 
 Anything else gets the usage, only to whoever typed it. GitHub is asked about 8 PRs at a time.
 
@@ -221,7 +224,7 @@ On the first business day of each month at 9:00 (reconcile timezone), each PR ch
 ```
 
 - Over the PRs announced in the channel only, durations in business days (24 hours, weekends excluded) from the announcement, or from leaving draft when later; "slow cases" are the 90th percentile: one PR out of ten waits longer.
-- Nobody is named: individual figures only go to each person, with `/desktop-pr-status stats`.
+- Nobody is named: individual figures only go to each person, with `/pr-status stats`.
 - Posted once per month and channel; a restart that day after 9:00 posts a missed one. Turn it off with `pullRequests.monthlyReport: false`.
 
 Each PR links to GitHub, with where it stands, who is to review it when it waits on reviewers, and a link to its announcement's thread in kChat on a line under it. Their emojis default to the PR icon of the icon set and 💬; set your own (custom emojis as `:name:`) with:
@@ -237,8 +240,8 @@ The longest waiting come first; with nothing to show, the message says so. The c
 
 To set it up:
 
-1. In kChat, **Integrations → Slash commands → Add**: trigger word `desktop-pr-status`, request URL `https://<your-host>/kchat/command`, method **POST**, autocomplete on if you like. Copy the token it shows.
-2. Put the token in `.env` as `KCHAT_COMMAND_TOKEN`, and restart.
+1. In kChat, **Integrations → Slash commands → Add**: trigger word `pr-status`, request URL `https://<your-host>/kchat/command`, method **POST**, autocomplete on if you like. Copy the token it shows.
+2. Put the token in `.env` as `KCHAT_COMMAND_TOKEN`, and restart. For aliases (say `/desktop-pr-status` as well), add a command per trigger word, same URL, and list their tokens, comma-separated: `KCHAT_COMMAND_TOKEN=token1,token2`. They all do the same.
 3. Expose `/kchat/command` in the reverse proxy (see `deploy/apache-vhost.conf`).
 
 The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR.

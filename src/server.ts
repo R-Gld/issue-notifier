@@ -34,7 +34,8 @@ export function createApp(deps: {
   secret?: string;
   notifier: Notifier;
   store: Store;
-  command?: { token: string; prs: PrFollowUp };
+  /** One token per kChat command running it: aliases. */
+  command?: { tokens: string[]; prs: PrFollowUp };
 }): Server {
   return createServer(async (req, res) => {
     const send = (status: number, body: string) => res.writeHead(status, { "Content-Type": "text/plain" }).end(body);
@@ -48,7 +49,9 @@ export function createApp(deps: {
       } catch {
         return send(413, "payload too large");
       }
-      if (!sameToken(form.get("token") ?? "", deps.command.token)) {
+      const token = form.get("token") ?? "";
+      // Every token is compared, so the time taken tells nothing of which one is close.
+      if (!deps.command.tokens.map((t) => sameToken(token, t)).includes(true)) {
         log.warn("invalid slash command token", { ip: req.headers["x-forwarded-for"] ?? req.socket.remoteAddress });
         return send(401, "invalid token");
       }
