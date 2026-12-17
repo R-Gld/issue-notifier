@@ -167,6 +167,24 @@ describe("GitHub client", () => {
       ]);
     });
 
+    it("reads events missing their details as unset", async () => {
+      const at = "2026-10-18T10:00:00Z";
+      mockFetch(
+        on("GET", "/timeline", {
+          body: [
+            { event: "issue_type_added", created_at: at, actor: actor("rob-dev") },
+            { event: "milestoned", created_at: at, actor: actor("rob-dev") },
+            { event: "closed", created_at: at, actor: actor("rob-dev") },
+          ],
+        }),
+      );
+      expect((await gh.history(REPO, 1)).map(({ at: _at, ...e }) => e)).toEqual([
+        { actor: "rob-dev", kind: "typed", type: null },
+        { actor: "rob-dev", kind: "milestoned", milestone: null },
+        { actor: "rob-dev", kind: "closed", stateReason: null },
+      ]);
+    });
+
     it("skips bots, ghosts, undated, incomplete and unsupported events", async () => {
       mockFetch(
         on("GET", "/timeline", {

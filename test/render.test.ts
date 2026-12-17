@@ -210,6 +210,16 @@ describe("history entries", () => {
   const quiet = new Renderer({ team: new Map(), excerptLength: 300, timezone: "Europe/Zurich", locale: "fr" });
   const base = { at: "2026-01-15T23:30:00Z", actor: "rob-dev" };
 
+  it("dates entries in Zurich's time unless told otherwise", () => {
+    const zurich = new Renderer({ team: new Map(), excerptLength: 300, locale: "fr" });
+    expect(zurich.historyEntry({ ...base, kind: "reopened" }, open, REPO)).toMatch(/^🕰️ _16\.01\.2026,? 00:30_/);
+  });
+
+  it("says a transfer without knowing where to", () => {
+    expect(quiet.transferred(null, "rob-dev")).not.toMatch(/acme|null|undefined/);
+    expect(quiet.transferred(null, "rob-dev")).toMatch(/Transférée/);
+  });
+
   it("dates entries in the configured timezone, across a day boundary", () => {
     expect(quiet.historyEntry({ ...base, kind: "reopened" }, open, REPO)).toMatch(/^🕰️ _16\.01\.2026,? 00:30_\n🔓 Rouverte/);
   });

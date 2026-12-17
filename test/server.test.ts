@@ -92,6 +92,8 @@ describe("webhook endpoint", () => {
     const forged = { ...headers, "x-hub-signature-256": await sign(SECRET, "{}") };
     expect((await fetch(`${base}/webhook`, { method: "POST", body: raw, headers: forged })).status).toBe(401);
     expect((await fetch(`${base}/webhook`, { method: "POST", body: raw, headers: { ...headers, "x-hub-signature-256": "garbage" } })).status).toBe(401);
+    // An empty signature makes the check itself throw: still a refusal.
+    expect((await fetch(`${base}/webhook`, { method: "POST", body: raw, headers: { ...headers, "x-hub-signature-256": "" } })).status).toBe(401);
   });
 
   it("rejects oversized and malformed payloads", async () => {
@@ -120,6 +122,9 @@ describe("webhook endpoint", () => {
     const headers = { "x-github-event": "issues", "x-hub-signature-256": await sign(SECRET, raw) };
     expect((await fetch(`${base}/webhook`, { method: "POST", body: raw, headers })).status).toBe(202);
     expect((await fetch(`${base}/webhook`, { method: "POST", body: raw, headers })).status).toBe(202);
+    // Nor an event name: accepted, and ignored as an unknown event.
+    const unnamed = { "x-hub-signature-256": await sign(SECRET, raw) };
+    expect((await fetch(`${base}/webhook`, { method: "POST", body: raw, headers: unnamed })).status).toBe(202);
     const noRepo = JSON.stringify({ action: "opened" });
     const h2 = { "x-github-event": "issues", "x-hub-signature-256": await sign(SECRET, noRepo) };
     expect((await fetch(`${base}/webhook`, { method: "POST", body: noRepo, headers: h2 })).status).toBe(202);
@@ -183,6 +188,12 @@ describe("PR status slash command", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ response_type: "ephemeral", text: "📬 L'état de tes PR t'attend en message privé." });
     await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("Rien à reviewer") }));
+  });
+
+  it("takes a request without text for one without argument", async () => {
+    const res = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe" });
+    expect(((await res.json()) as { text: string }).text).toBe("📬 L'état de tes PR t'attend en message privé.");
+    await vi.waitFor(() => expect(chat.posts.at(-1)).toMatchObject({ channelId: "dm/u-jane", message: expect.stringContaining("Tes pull requests") }));
   });
 
   it("passes the command's argument, and answers the usage to one it does not take", async () => {

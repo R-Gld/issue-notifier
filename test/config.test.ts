@@ -122,6 +122,8 @@ describe("config", () => {
       expect(config.port).toBe(8080);
       expect(config.reconcile).toEqual({ cron: "0 6 * * *", timezone: "Europe/Zurich" });
       expect(() => loadConfig({ ...env, CONFIG_PATH: new URL("../config.example.yml", import.meta.url).pathname })).not.toThrow();
+      // Without CONFIG_PATH: config.yml in the working directory, absent from the repository.
+      expect(() => loadConfig(env)).toThrow(/config\.yml/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

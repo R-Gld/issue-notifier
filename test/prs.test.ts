@@ -1306,6 +1306,62 @@ describe("PrFollowUp, edge cases", () => {
     });
   });
 
+  describe("without any PR channel", () => {
+    const bare = () => new PrFollowUp(testConfig(), store, chat, github, { now: () => now });
+
+    it("follows nothing, refreshes nothing, and answers in English", async () => {
+      store.upsertPrPost({ postId: "p1", channelId: CHANNEL, repo: REPO, number: 1, poster: "rob.dev", mentions: [], announcedAt: at(MONDAY), eventsAt: at(MONDAY) });
+      setPr(1, { reviews: [review("alice-dev", "approved", at(MONDAY))] });
+      await bare().refresh(REPO, 1);
+      expect(chat.reactionsOf("p1")).toEqual([]);
+      expect(await bare().personalStats("rob.dev")).toContain("No announced pull request in that period");
+    });
+
+    it("tells in English when the status cannot be sent", async () => {
+      chat.failAt = 0;
+      bare().statusCommand("u-rob", "rob.dev", "", "/pr");
+      await vi.waitFor(() => expect(chat.posts.at(-1)?.message).toBe("⚠️ Could not read the pull requests' status, try again in a moment."));
+    });
+  });
+
+  describe("PR channels sharing a repository", () => {
+    it("looks for unannounced PRs from the oldest announcement of any channel, skipping channels without any", async () => {
+      chat.say(CHANNEL, "u-rob", PR(1), MONDAY + DAY);
+      chat.say("acme/mobile-prs", "u-rob", PR(2), MONDAY);
+      setPr(1, {});
+      setPr(2, {});
+      const prs = setup({
+        channels: [
+          { channel: "desktop-prs", repos: [REPO] },
+          { channel: "mobile-prs", repos: [REPO] },
+          { channel: "quiet-prs", repos: ["acme/silent"] },
+        ],
+      });
+      await prs.sweep({ remind: false });
+      github.openPrs.set(REPO, [{ number: 5, title: "Early", url: PR(5), draft: false, author: "rob-dev", createdAt: at(MONDAY + 1000) }]);
+      github.openPrs.set("acme/silent", [{ number: 6, title: "Silent", url: "https://github.com/acme/silent/pull/6", draft: false, author: "rob-dev", createdAt: at(MONDAY + 1000) }]);
+      now = new Date(MONDAY + 2 * DAY);
+      const status = await prs.status("rob.dev");
+      expect(status).toContain("[widgets#5]");
+      expect(status).not.toContain("silent");
+    });
+  });
+
+  describe("statistics of uncommon PRs", () => {
+    it("counts neither merges without a date nor closings, and names reviewers outside the team by login", async () => {
+      const prs = setup({}, { team: { "rob-dev": "rob.dev" } });
+      chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      chat.say(CHANNEL, "u-rob", PR(2), MONDAY);
+      setPr(1, { state: "merged", reviews: [review("Outside-Dev", "approved", at(MONDAY + 1000))] });
+      setPr(2, { state: "closed", closed: { by: "rob-dev", at: at(MONDAY + 2000) } });
+      chat.say(CHANNEL, "u-rob", PR(3), MONDAY);
+      setPr(3, { state: "closed" });
+      now = new Date(MONDAY + DAY);
+      expect(await prs.personalStats("rob.dev")).toContain("| Tes PR mergées | 0 = | 0 |");
+      expect(await prs.personalStats("outside-dev")).toMatch(/\| Tes reviews \| 1 /);
+    });
+  });
+
   describe("announcements linking several PRs", () => {
     const team = { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev" } };
     const message = `:wave: @alice.dev\nFollows up on your PR [feat](${PR(1)})\n:arrow_right: [refactor](${PR(2)})`;

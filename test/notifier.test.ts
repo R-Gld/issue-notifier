@@ -993,3 +993,119 @@ describe("posted events store", () => {
     expect(s.wasPosted({ repo: "acme/next", number: 1 }, "closed|rob-dev", "2026-11-01T10:00:00Z", 0)).toBe(false);
   });
 });
+
+describe("edge behaviours", () => {
+  beforeEach(() => vi.spyOn(process.stderr, "write").mockReturnValue(true));
+  const root1201 = () => chat.roots().find((p) => p.message.includes("#1201"))!;
+  const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+  it("keeps a repository's name and threads when GitHub only spells it differently", async () => {
+    await issues("opened", issue1201);
+    github.repositories.set(REPO, { id: 42, fullName: "Acme/Widgets" });
+    await notifier.resolveRepos();
+    expect(notifier.repoOf({ full_name: "Acme/Widgets" })).toMatchObject({ repo: REPO, githubId: 42 });
+    expect(store.getThread({ repo: REPO, number: 1201 })).not.toBeNull();
+  });
+
+  it("updates the root post of a labeling without a label, posting nothing", async () => {
+    await issues("opened", issue1201);
+    await issues("labeled", { ...issue1201, labels: [{ name: "linux" }] });
+    expect(root1201().message).toContain("`linux`");
+    expect(chat.replies(root1201().id)).toEqual([]);
+  });
+
+  it("says an issue was transferred even when GitHub does not say where", async () => {
+    setup(testConfig({ events: { transferred: true } }));
+    await issues("opened", issue1201);
+    await issues("transferred", issue1201);
+    expect(chat.replies(root1201().id)).toEqual([expect.stringMatching(/Transférée/)]);
+    expect(chat.replies(root1201().id)[0]).not.toContain("acme/");
+  });
+
+  it("handles payloads without an update time", async () => {
+    const undated = { ...issue1201, updated_at: undefined } as unknown as GhIssue;
+    await issues("opened", undated);
+    await issues("reopened", undated);
+    expect(chat.replies(root1201().id)).toEqual([expect.stringMatching(/Rouverte/)]);
+  });
+
+  it("recreates a missing root post of an issue gone, without replaying its history", async () => {
+    setup(testConfig({ events: { transferred: true } }));
+    github.histories.set(1201, [{ at: "2020-01-01T00:00:00Z", actor: "outside-user", kind: "commented", body: "logs", url: "u1" }]);
+    await issues("opened", issue1201);
+    const transferred = () => issues("transferred", issue1201, { changes: { new_repository: { full_name: "acme/other" } } });
+    await transferred();
+    // GitHub delivers it again after the root post was deleted: the root is up to date, the reply fails.
+    const first = root1201().id;
+    // Replayed once, under the first root: the history is there to replay.
+    expect(chat.replies(first)[0]).toContain("logs");
+    chat.deleted.add(first);
+    await transferred();
+    const fresh = chat.roots().find((p) => !chat.deleted.has(p.id))!;
+    expect(fresh.message).toContain("Transférée");
+    expect(chat.replies(fresh.id)).toEqual([expect.stringMatching(/Transférée/)]);
+  });
+
+  it("catches up on new events only: neither older ones nor linked PRs from the timeline", async () => {
+    await notifier.reconcile();
+    const at = soon(1);
+    github.histories.set(1201, [
+      { at: "2020-01-01T00:00:00Z", actor: "outside-user", kind: "commented", body: "Old", url: "u0" },
+      { at, actor: "rob-dev", kind: "pr_linked", pr: { repo: REPO, number: 1210, title: "fix", url: "u", state: "open" } },
+      { at, actor: "outside-user", kind: "commented", body: "New", url: "u1" },
+    ]);
+    github.addIssue(toSnapshot({ ...issue1201, updated_at: at }));
+    await notifier.reconcile();
+    expect(chat.replies(root1201().id)).toEqual([expect.stringContaining("> New")]);
+  });
+
+  it("does not catch up on an issue GitHub gives no update time", async () => {
+    await notifier.reconcile();
+    github.histories.set(1201, [{ at: soon(1), actor: "outside-user", kind: "commented", body: "New", url: "u1" }]);
+    github.addIssue(toSnapshot({ ...issue1201, updated_at: null } as unknown as GhIssue));
+    await notifier.reconcile();
+    expect(chat.replies(root1201().id)).toEqual([]);
+  });
+
+  it("leaves alone an issue removed whose thread went away meanwhile", async () => {
+    await notifier.reconcile();
+    const before = chat.roots().map((p) => p.message);
+    github.repo(REPO).issues.delete(1202);
+    vi.spyOn(github, "getIssue").mockImplementation(async () => {
+      store.deleteThread({ repo: REPO, number: 1202 });
+      return { kind: "deleted" };
+    });
+    await notifier.reconcile();
+    expect(chat.roots().map((p) => p.message)).toEqual(before);
+  });
+
+  it("paces history replies and root refreshes, 150 ms apart by default", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      notifier = new Notifier(testConfig(), store, chat, github);
+      github.histories.set(1201, [{ at: "2026-10-17T07:00:00Z", actor: "outside-user", kind: "commented", body: "logs", url: "u1" }]);
+      const run = notifier.reconcile();
+      await vi.advanceTimersByTimeAsync(149);
+      expect(chat.replies(root1201().id)).toHaveLength(1);
+      await vi.runAllTimersAsync();
+      await run;
+      // A closed issue's root changes without GitHub: refreshed, paced too.
+      const done = { ...issue1202, state: "closed", state_reason: "completed" } as GhIssue;
+      github.addIssue(toSnapshot(done));
+      const closing = issues("closed", done);
+      await vi.runAllTimersAsync();
+      await closing;
+      const closed = store.threads(REPO).find((t) => t.state === "closed")!;
+      store.upsertLinkedPr({ repo: REPO, number: closed.issueNumber }, { repo: REPO, number: 1210, title: "Renamed", url: "u", state: "merged" });
+      let refreshed = false;
+      const refresh = notifier.reconcile().then(() => (refreshed = true));
+      await vi.advanceTimersByTimeAsync(149);
+      expect(refreshed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await refresh;
+      expect(chat.roots().find((p) => p.id === closed.postId)!.message).toContain("PRs liées : [#1210](u) (🟣 mergée)");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
