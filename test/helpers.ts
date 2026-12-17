@@ -71,6 +71,13 @@ export class FakeChat implements Chat {
     return post && !this.deleted.has(postId) ? post.channelId : null;
   }
 
+  async post(postId: string): Promise<ChatPost | null> {
+    const found = this.channelLog.find((p) => p.id === postId);
+    if (!found) return null;
+    const { channelId: _c, ...post } = found;
+    return post;
+  }
+
   /** Custom emojis present on the server. */
   emojis = new Set<string>();
 

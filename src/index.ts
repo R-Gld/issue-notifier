@@ -55,10 +55,11 @@ const cron = new Cron(config.reconcile.cron, { timezone: config.reconcile.timezo
 const usage = setInterval(() => github.logUsage(), 3_600_000);
 log.info("reconcile scheduled", { cron: config.reconcile.cron, timezone: config.reconcile.timezone, next: cron.nextRun() });
 
-// Startup only refreshes reactions: reminders wait for the schedule (office hours by default).
+// Startup reads the followed announcements again and refreshes reactions: reminders wait for the
+// schedule (office hours by default).
 let prCron: Cron | undefined;
 if (prs && config.pullRequests) {
-  void notifier.enqueue("startup pull request follow-up", () => prs.sweep({ remind: false }));
+  void notifier.enqueue("startup pull request follow-up", () => prs.sweep({ remind: false, reread: true }));
   prCron = new Cron(config.pullRequests.cron, { timezone: config.reconcile.timezone }, () => {
     void notifier.enqueue("pull request follow-up", () => prs.sweep({ remind: true }));
   });

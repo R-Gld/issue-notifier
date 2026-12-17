@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrActivity } from "../src/github.ts";
+import type { ChatPost } from "../src/kchat.ts";
 import { EMOJI_ICONS, GITHUB_EMOJIS, type Icons } from "../src/icons.ts";
 import { RateLimitError } from "../src/http.ts";
 import { Notifier } from "../src/notifier.ts";
@@ -1419,6 +1420,70 @@ describe("PrFollowUp, edge cases", () => {
       Object.assign(chat.channelLog.find((p) => p.id === post.id)!, { message: `${message} `, updateAt: MONDAY + 1000 });
       await prs.sweep({ remind: false });
       expect(store.prPost(post.id)).toMatchObject({ number: 2, done: false });
+    });
+
+    describe("read again at startup", () => {
+      // Recorded by an older version that took the first link: PR 1, still open.
+      const recordOnFirstLink = async () => {
+        setPr(1, { reviews: [review("alice-dev", "approved", at(MONDAY + DAY))] });
+        github.prPeople.set(`${REPO}#2`, { author: "alice-dev", closedBy: null });
+        const prs = setup({}, team);
+        const post = chat.say(CHANNEL, "u-rob", message, MONDAY);
+        // A later post moves the scan past the announcement: only an edit would make it read it again.
+        chat.say(CHANNEL, "u-jane", "thanks", MONDAY + 10);
+        await prs.sweep({ remind: false });
+        expect(store.prPost(post.id)).toMatchObject({ number: 1 });
+        github.prPeople.set(`${REPO}#2`, { author: "rob-dev", closedBy: null });
+        return { prs, post };
+      };
+      const replies = (post: ChatPost) => chat.posts.filter((p) => p.rootId === post.id).map((p) => p.message);
+
+      it("follows the PR the current rule reads, from now on", async () => {
+        const { prs, post } = await recordOnFirstLink();
+        await prs.sweep({ remind: false });
+        expect(store.prPost(post.id)).toMatchObject({ number: 1 });
+        const before = replies(post);
+        now = new Date(MONDAY + 2 * DAY);
+        await prs.sweep({ remind: false, reread: true });
+        expect(store.prPost(post.id)).toMatchObject({ number: 2, eventsAt: at(MONDAY + 2 * DAY) });
+        // Nothing of what happened to PR 2 before is posted, only what happens to it from now on.
+        setPr(2, { reviews: [review("alice-dev", "approved", at(MONDAY)), review("jane-gh", "approved", at(MONDAY + 3 * DAY))] });
+        now = new Date(MONDAY + 4 * DAY);
+        await prs.sweep({ remind: false });
+        expect(replies(post)).toEqual([...before, "✅ Approuvée par **jane-gh**"]);
+      });
+
+      it("changes nothing to an announcement read the same", async () => {
+        github.prPeople.set(`${REPO}#2`, { author: "rob-dev", closedBy: null });
+        setPr(2, { reviews: [review("alice-dev", "approved", at(MONDAY + DAY))] });
+        const prs = setup({}, team);
+        const post = chat.say(CHANNEL, "u-rob", message, MONDAY);
+        await prs.sweep({ remind: false });
+        const before = store.prPost(post.id);
+        await prs.sweep({ remind: false, reread: true });
+        expect(store.prPost(post.id)).toEqual(before);
+        expect(replies(post)).toEqual(["✅ Approuvée par **alice-dev**"]);
+      });
+
+      it("leaves a post gone to the sync, and keeps the others going when one cannot be read", async () => {
+        const { prs, post } = await recordOnFirstLink();
+        // Read oldest first: the readable one comes after those that are not.
+        const gone = chat.say(CHANNEL, "u-jane", PR(5), MONDAY + 11);
+        const deleted = chat.say(CHANNEL, "u-jane", PR(4), MONDAY + 12);
+        const other = chat.say(CHANNEL, "u-jane", PR(3), MONDAY + 13);
+        chat.say(CHANNEL, "u-jane", "thanks", MONDAY + 20);
+        for (const n of [3, 4, 5]) setPr(n, {});
+        await prs.sweep({ remind: false });
+        github.prPeople.set(`${REPO}#1`, new HttpError(500, "boom", ""));
+        chat.channelLog.find((p) => p.id === deleted.id)!.deleteAt = MONDAY;
+        chat.channelLog.splice(chat.channelLog.findIndex((p) => p.id === gone.id), 1);
+        chat.channelLog.find((p) => p.id === other.id)!.message = PR(6);
+        await prs.sweep({ remind: false, reread: true });
+        expect(store.prPost(post.id)).toMatchObject({ number: 1 });
+        expect(store.prPost(other.id)).toMatchObject({ number: 6 });
+        expect(store.prPost(deleted.id)).toMatchObject({ number: 4 });
+        expect(store.prPost(gone.id)).toMatchObject({ number: 5 });
+      });
     });
   });
 
