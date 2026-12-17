@@ -21,6 +21,12 @@ const prLink = (pr: { url: string }) => {
   return `[${m ? `${m[1]}#${m[2]}` : pr.url}](${pr.url})`;
 };
 
+/** An announcement of one of the channel's repositories; null for any other post. */
+function announcementIn(channel: PrChannelConfig, message: string): ReturnType<typeof parseAnnouncement> {
+  const parsed = parseAnnouncement(message);
+  return parsed && (!channel.repos || channel.repos.includes(parsed.repo.toLowerCase())) ? parsed : null;
+}
+
 /** The pull request an announcement is about (its first GitHub PR link), and who it asks. */
 export function parseAnnouncement(message: string): { repo: string; number: number; mentions: string[] } | null {
   const link = PR_LINK.exec(message);
@@ -175,7 +181,7 @@ export class PrFollowUp {
     for (const channel of this.config.pullRequests?.channels ?? []) {
       try {
         const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
-        await this.scan(channelId);
+        await this.scan(channel, channelId);
         const posts = this.store.activePrPosts(channelId);
         for (const post of posts) await this.sync(channel, post, opts.remind);
         log.info("pull requests followed up", { channel: channel.channel, followed: posts.length });
@@ -217,7 +223,7 @@ export class PrFollowUp {
   private async scanAll(): Promise<void> {
     for (const channel of this.config.pullRequests?.channels ?? []) {
       try {
-        await this.scan(await this.chat.resolveChannel(channel.kchatTeam, channel.channel));
+        await this.scan(channel, await this.chat.resolveChannel(channel.kchatTeam, channel.channel));
       } catch (err) {
         log.warn("cannot read pull request channel", { channel: channel.channel, err });
       }
@@ -225,7 +231,7 @@ export class PrFollowUp {
   }
 
   /** Records the announcements posted, edited or deleted since the previous scan. */
-  private async scan(channelId: string): Promise<void> {
+  private async scan(channel: PrChannelConfig, channelId: string): Promise<void> {
     const lookback = this.config.pullRequests!.lookbackDays * DAY_MS;
     const known = this.store.chatCursor(channelId);
     // The first scan reads past announcements: what already happened to them is not news.
@@ -237,13 +243,13 @@ export class PrFollowUp {
     for (const post of posts.sort((a, b) => a.createAt - b.createAt)) {
       cursor = Math.max(cursor, post.updateAt, post.deleteAt);
       if (post.rootId || post.type || post.userId === me) continue;
-      await this.record(channelId, post, firstScan);
+      await this.record(channel, channelId, post, firstScan);
     }
     this.store.setChatCursor(channelId, cursor);
   }
 
-  private async record(channelId: string, post: ChatPost, firstScan: boolean): Promise<void> {
-    const parsed = post.deleteAt ? null : parseAnnouncement(post.message);
+  private async record(channel: PrChannelConfig, channelId: string, post: ChatPost, firstScan: boolean): Promise<void> {
+    const parsed = post.deleteAt ? null : announcementIn(channel, post.message);
     if (!parsed) {
       if (this.store.prPost(post.id)) this.store.deletePrPost(post.id);
       return;
@@ -268,6 +274,11 @@ export class PrFollowUp {
   /** Puts the right reactions on an announcement, then posts 🆙 if the PR waits for too long. */
   private async sync(channel: PrChannelConfig, post: PrPostRow, remind: boolean): Promise<void> {
     const at = { channel: channel.channel, pr: `${post.repo}#${post.number}`, postId: post.postId };
+    // Recorded before the channel's repositories were set: no longer the channel's.
+    if (channel.repos && !channel.repos.includes(post.repo)) {
+      log.info("announced pull request outside the channel's repositories, no longer followed", at);
+      return this.store.updatePrPost(post.postId, { done: true });
+    }
     try {
       const pr = await this.github.pullRequestActivity(post.repo, post.number);
       if (!pr) {
@@ -466,7 +477,7 @@ export class PrFollowUp {
     for (const channel of this.config.pullRequests?.channels ?? []) {
       const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
       const since = this.store.firstAnnouncedAt(channelId);
-      for (const repo of this.store.prRepos(channelId)) if (since && (!repos.has(repo) || since < repos.get(repo)!)) repos.set(repo, since);
+      for (const repo of channel.repos ?? this.store.prRepos(channelId)) if (since && (!repos.has(repo) || since < repos.get(repo)!)) repos.set(repo, since);
     }
     const lists = await mapLimit([...repos], STATUS_CONCURRENCY, ([repo]) => this.github.openPullRequests(repo));
     return [...repos].flatMap(([repo, since], i) =>
@@ -572,7 +583,7 @@ export class PrFollowUp {
         .filter((p) => p.createAt >= since && !p.rootId && !p.type && !p.deleteAt && p.userId !== me)
         .sort((a, b) => a.createAt - b.createAt);
       for (const post of history) {
-        const parsed = parseAnnouncement(post.message);
+        const parsed = announcementIn(channel, post.message);
         const key = parsed && `${parsed.repo.toLowerCase()}#${parsed.number}`;
         if (!parsed || !key || seen.has(key)) continue;
         seen.add(key);

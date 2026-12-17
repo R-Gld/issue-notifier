@@ -26,12 +26,15 @@ describe("config", () => {
   it("follows pull request channels only when configured, with defaults", () => {
     expect(testConfig().pullRequests).toBeNull();
     const config = testConfig({
-      pullRequests: { channels: ["desktop-prs", { channel: "hw-prs", kchatTeam: "hardware", locale: "en" }], remindAfterDays: 3 },
+      pullRequests: {
+        channels: ["desktop-prs", { channel: "hw-prs", kchatTeam: "hardware", locale: "en", repos: ["Acme/Firmware", "acme/boards"] }],
+        remindAfterDays: 3,
+      },
     });
     expect(config.pullRequests).toEqual({
       channels: [
-        { kchatTeam: "acme", channel: "desktop-prs", locale: "fr" },
-        { kchatTeam: "hardware", channel: "hw-prs", locale: "en" },
+        { kchatTeam: "acme", channel: "desktop-prs", locale: "fr", repos: null },
+        { kchatTeam: "hardware", channel: "hw-prs", locale: "en", repos: ["acme/firmware", "acme/boards"] },
       ],
       remindAfterDays: 3,
       cron: "0 9-17 * * 1-5",
@@ -41,14 +44,17 @@ describe("config", () => {
     });
     expect(() => testConfig({ pullRequests: { channels: [] } })).toThrow();
     expect(() => testConfig({ pullRequests: { channels: ["x"], remindAfterDays: 0.5 } })).toThrow();
+    expect(() => testConfig({ pullRequests: { channels: [{ channel: "x", repos: [] }] } })).toThrow();
+    expect(() => testConfig({ pullRequests: { channels: [{ channel: "x", repos: ["no-owner"] }] } })).toThrow();
   });
 
-  it("enables the slash command with its token only", () => {
+  it("enables the slash command with its tokens only, one per command", () => {
     const env = { KCHAT_TOKEN: "t" };
     const file = { kchat: { url: "https://chat.example.com", team: "acme" }, repos: [{ repo: REPO, channel: "c" }] };
-    expect(buildConfig(file, env).kchat.commandToken).toBeUndefined();
-    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: "" }).kchat.commandToken).toBeUndefined();
-    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: "abc" }).kchat.commandToken).toBe("abc");
+    expect(buildConfig(file, env).kchat.commandTokens).toEqual([]);
+    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: "" }).kchat.commandTokens).toEqual([]);
+    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: "abc" }).kchat.commandTokens).toEqual(["abc"]);
+    expect(buildConfig(file, { ...env, KCHAT_COMMAND_TOKEN: " abc , def ,," }).kchat.commandTokens).toEqual(["abc", "def"]);
   });
 
   it("uses GitHub's icons unless told otherwise", () => {

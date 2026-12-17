@@ -88,8 +88,19 @@ const fileSchema = z.object({
             z
               .string()
               .min(1)
-              .transform((channel) => ({ channel, kchatTeam: undefined as string | undefined, locale: undefined as Locale | undefined })),
-            z.object({ channel: z.string().min(1), kchatTeam: z.string().min(1).optional(), locale: z.enum(LOCALES).optional() }),
+              .transform((channel) => ({
+                channel,
+                kchatTeam: undefined as string | undefined,
+                locale: undefined as Locale | undefined,
+                repos: undefined as string[] | undefined,
+              })),
+            z.object({
+              channel: z.string().min(1),
+              kchatTeam: z.string().min(1).optional(),
+              locale: z.enum(LOCALES).optional(),
+              /** The repositories whose PRs the channel announces; unset, any. */
+              repos: z.array(z.string().regex(/^[\w.-]+\/[\w.-]+$/, "expected owner/name")).min(1).optional(),
+            }),
           ]),
         )
         .min(1),
@@ -138,6 +149,8 @@ export interface PrChannelConfig {
   kchatTeam: string;
   channel: string;
   locale: Locale;
+  /** Repositories whose PRs it follows, lower case; null for any announced. */
+  repos: string[] | null;
 }
 
 export interface PrConfig {
@@ -152,7 +165,8 @@ export interface PrConfig {
 
 export interface Config {
   repos: RepoConfig[];
-  kchat: { url: string; token: string; commandToken?: string };
+  /** Slash command tokens: one per kChat command (aliases), none for no command. */
+  kchat: { url: string; token: string; commandTokens: string[] };
   icons: IconSetName;
   github: { token?: string; webhookSecret?: string };
   /** GitHub login (lowercased) → kChat username. */
@@ -181,7 +195,7 @@ export function buildConfig(file: unknown, env: NodeJS.ProcessEnv): Config {
       events: { ...DEFAULT_EVENTS, ...f.events, ...r.events },
       sharedChannel: perChannel.get(channelKey(r))! > 1,
     })),
-    kchat: { url: f.kchat.url.replace(/\/+$/, ""), token: e.KCHAT_TOKEN, commandToken: e.KCHAT_COMMAND_TOKEN || undefined },
+    kchat: { url: f.kchat.url.replace(/\/+$/, ""), token: e.KCHAT_TOKEN, commandTokens: (e.KCHAT_COMMAND_TOKEN ?? "").split(",").map((t) => t.trim()).filter(Boolean) },
     icons: f.icons,
     github: { token: e.GITHUB_TOKEN || undefined, webhookSecret: e.GITHUB_WEBHOOK_SECRET || undefined },
     team: new Map(Object.entries(f.team).map(([gh, kchat]) => [gh.toLowerCase(), kchat.replace(/^@/, "")])),
@@ -194,6 +208,7 @@ export function buildConfig(file: unknown, env: NodeJS.ProcessEnv): Config {
             kchatTeam: c.kchatTeam ?? f.kchat.team,
             channel: c.channel,
             locale: c.locale ?? f.locale,
+            repos: c.repos?.map((r) => r.toLowerCase()) ?? null,
           })),
         }
       : null,
