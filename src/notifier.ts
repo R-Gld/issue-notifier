@@ -1,6 +1,6 @@
 import { findRepo, type Config, type RepoConfig, type ReplyEvent } from "./config.ts";
 import { fingerprint, isBot, toSnapshot, type GhIssue, type Gone, type HistoryEvent, type IssueRef, type IssueSnapshot, type LinkedPr } from "./domain.ts";
-import type { GitHubApi } from "./github.ts";
+import { FAILED_CHECKS, type GitHubApi } from "./github.ts";
 import type { Locale } from "./i18n.ts";
 import type { Icons } from "./icons.ts";
 import { PostMissingError, type Chat } from "./kchat.ts";
@@ -33,6 +33,16 @@ interface IssueCommentPayload {
   comment: { body: string | null; html_url: string; user: GhUser; created_at: string };
   sender: GhUser;
   repository?: { full_name: string };
+}
+
+interface CheckSuitePayload {
+  action: string;
+  check_suite: { pull_requests?: Array<{ number: number }> };
+}
+
+interface CheckRunPayload {
+  action: string;
+  check_run: { conclusion: string | null; pull_requests?: Array<{ number: number }> };
 }
 
 interface PullRequestPayload {
@@ -180,6 +190,11 @@ export class Notifier {
     repo.repo = to;
   }
 
+  /** Refreshes the announcements of a CI run's PRs. GitHub lists the PRs of the same repository only. */
+  private async refreshPrs(repo: RepoConfig, prs: Array<{ number: number }> = []): Promise<void> {
+    for (const pr of prs) await this.opts.prs?.refresh(repo.repo, pr.number);
+  }
+
   async handleEvent(event: string, payload: unknown): Promise<void> {
     const repo = this.repoOf((payload as { repository?: WebhookRepository }).repository);
     if (!repo) return log.debug("event from an unconfigured repository", { event });
@@ -193,6 +208,18 @@ export class Notifier {
         return this.opts.prs?.refresh(repo.repo, (payload as PullRequestPayload).pull_request.number);
       case "pull_request_review":
         return this.opts.prs?.refresh(repo.repo, (payload as PullRequestPayload).pull_request.number);
+      // A CI run done: its PRs may have failed, or recovered.
+      case "check_suite": {
+        const { action, check_suite: suite } = payload as CheckSuitePayload;
+        if (action !== "completed") return;
+        return this.refreshPrs(repo, suite.pull_requests);
+      }
+      // A job failed: shown without waiting for the rest of its workflow. Others wait for the suite.
+      case "check_run": {
+        const { action, check_run: run } = payload as CheckRunPayload;
+        if (action !== "completed" || !run.conclusion || !FAILED_CHECKS.has(run.conclusion)) return;
+        return this.refreshPrs(repo, run.pull_requests);
+      }
       default:
         log.debug("ignored event", { event });
     }
