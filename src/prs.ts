@@ -105,12 +105,19 @@ export function businessDaysBetween(from: string, to: Date, timezone: string): n
   return days;
 }
 
-/** Reactions an announcement should carry: where the reviews stand, then merged or closed. None on drafts. */
-export function desiredReactions(pr: PrActivity, icons: Icons): string[] {
+/**
+ * Reactions an announcement should carry: where the reviews stand, a conflict with the base branch,
+ * a failed CI, then merged or closed. None on drafts. `present` are the bot's reactions already put.
+ */
+export function desiredReactions(pr: PrActivity, icons: Icons, present: readonly string[] = []): string[] {
   const out: string[] = [];
   if (pr.state === "open" && pr.draft) return out;
   const v = verdict(pr.reviews);
   if (v) out.push(icons[v === "approved" ? "reviewApproved" : v === "changes_requested" ? "reviewChangesRequested" : "reviewCommented"]);
+  // While GitHub works out whether it still conflicts, a conflict shown stays.
+  const conflict = reactionName(icons.prConflict);
+  if (pr.conflict || (pr.conflict === null && present.includes(conflict))) out.push(icons.prConflict);
+  if (pr.ciFailed) out.push(icons.ciFailed);
   if (pr.state !== "open") out.push(icons[pr.state === "merged" ? "prMerged" : "prClosed"]);
   return out.map(reactionName);
 }
@@ -336,7 +343,7 @@ export class PrFollowUp {
         log.warn("announced pull request not found on GitHub, no longer followed", at);
         return this.store.updatePrPost(post.postId, { done: true });
       }
-      await this.react(post, desiredReactions(pr, this.icons));
+      await this.react(post, desiredReactions(pr, this.icons, post.reactions));
       await this.postEvents(channel, post, pr);
       this.store.updatePrPost(post.postId, { done: pr.state !== "open" });
       if (remind) await this.remind(channel, post, pr);

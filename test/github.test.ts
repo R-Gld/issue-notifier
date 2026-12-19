@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GitHub } from "../src/github.ts";
+import { GitHub, type PrActivity } from "../src/github.ts";
+import { HttpError } from "../src/http.ts";
 import { mockFetch, on } from "./fetch-mock.ts";
 import { fixture, OTHER_REPO, REPO } from "./helpers.ts";
 
@@ -315,11 +316,16 @@ describe("GitHub polling helpers", () => {
       draft: false,
       user: actor("Pr-Author"),
       requested_reviewers: [actor("alice-dev"), actor("copilot", "Bot")],
+      mergeable: true,
+      head: { sha: "abc" },
       ...extra,
     });
+    /** The routes, then a CI that passed on commit `abc`. */
+    const withCi = (...routes: Parameters<typeof mockFetch>) =>
+      mockFetch(...routes, on("GET", "/commits/abc/check-runs?per_page=100", { body: { check_runs: [] } }), on("GET", "/commits/abc/status", { body: { state: "success" } }));
 
     it("sorts reviews out from the author's activity", async () => {
-      mockFetch(
+      withCi(
         on("GET", "/pulls/5", { body: pr() }),
         on("GET", "/issues/5/timeline", {
           body: [
@@ -354,6 +360,8 @@ describe("GitHub polling helpers", () => {
         readyAt: "2026-12-01T07:00:00Z",
         autoMerge: null,
         closed: null,
+        conflict: false,
+        ciFailed: false,
       });
     });
 
@@ -366,7 +374,7 @@ describe("GitHub polling helpers", () => {
         created_at: "2026-12-01T00:00:00Z",
         ...extra,
       });
-      const { calls } = mockFetch(
+      const { calls } = withCi(
         on("GET", "/pulls?state=open&per_page=100&page=1", { body: [pull(1, { draft: true }), pull(2, { user: actor("dependabot[bot]", "Bot") }), ...Array.from({ length: 98 }, (_, i) => pull(10 + i))] }),
         on("GET", "/pulls?state=open&per_page=100&page=2", { body: [pull(3)] }),
       );
@@ -390,7 +398,7 @@ describe("GitHub polling helpers", () => {
         "33": [ev("auto_merge_enabled", "herve-er", "2026-12-11T14:58:39Z"), ev("auto_merge_disabled", "herve-er", "2026-12-14T13:02:32Z")],
         "34": [{ event: "auto_merge_enabled", actor: null, created_at: "2026-12-01T00:00:00Z" }, { ...ev("auto_merge_enabled", "copilot", "2026-12-02T00:00:00Z"), actor: actor("copilot", "Bot") }],
       };
-      mockFetch(
+      withCi(
         on("GET", /\/pulls\/\d+$/, { body: pr() }),
         on("GET", /\/issues\/(\d+)\/timeline/, (c) => ({ body: timelines[/issues\/(\d+)/.exec(c.url)![1]!] })),
       );
@@ -414,7 +422,7 @@ describe("GitHub polling helpers", () => {
         "14": [{ event: "review_requested", actor: actor("rob-dev"), created_at: "2026-12-03T00:00:00Z" }],
         "15": [{ event: "ready_for_review", actor: actor("pr-author") }],
       };
-      mockFetch(
+      withCi(
         on("GET", /\/pulls\/\d+$/, { body: pr() }),
         on("GET", /\/issues\/(\d+)\/timeline/, (c) => ({ body: timelines[/issues\/(\d+)/.exec(c.url)![1]!] })),
       );
@@ -440,7 +448,7 @@ describe("GitHub polling helpers", () => {
         "23": { state: "open" },
         "24": { state: "closed" },
       };
-      mockFetch(
+      withCi(
         on("GET", /\/pulls\/(\d+)$/, (c) => ({ body: pr(states[/pulls\/(\d+)/.exec(c.url)![1]!]) })),
         on("GET", /\/issues\/(\d+)\/timeline/, (c) => ({ body: timelines[/issues\/(\d+)/.exec(c.url)![1]!] })),
       );
@@ -452,7 +460,7 @@ describe("GitHub polling helpers", () => {
     });
 
     it("tells merged, closed and draft pull requests, and missing ones", async () => {
-      mockFetch(
+      withCi(
         on("GET", "/pulls/6", { body: pr({ state: "closed", merged_at: "2026-12-01T00:00:00Z", requested_reviewers: undefined }) }),
         on("GET", "/pulls/7", { body: pr({ state: "closed", draft: undefined }) }),
         on("GET", "/pulls/8", { body: pr({ draft: true }) }),
@@ -465,6 +473,68 @@ describe("GitHub polling helpers", () => {
       expect(await gh.pullRequestActivity(REPO, 8)).toMatchObject({ state: "open", draft: true });
       expect(await gh.pullRequestActivity(REPO, 9)).toBeNull();
       await expect(gh.pullRequestActivity(REPO, 10)).rejects.toThrow();
+    });
+
+    describe("conflicts and CI", () => {
+      const timeline = on("GET", "/timeline", { body: [] });
+      const activity = (n: number) => gh.pullRequestActivity(REPO, n) as Promise<PrActivity>;
+
+      it("tells a conflict from a PR GitHub is still checking", async () => {
+        withCi(on("GET", "/pulls/1", { body: pr({ mergeable: false }) }), on("GET", "/pulls/2", { body: pr({ mergeable: null }) }), on("GET", "/pulls/3", { body: pr({ mergeable: undefined }) }), timeline);
+        expect(await activity(1)).toMatchObject({ conflict: true });
+        expect(await activity(2)).toMatchObject({ conflict: null });
+        expect(await activity(3)).toMatchObject({ conflict: null });
+      });
+
+      it("fails the CI on a failed or timed out check, or a failed status, each check by its last run", async () => {
+        const checks = (...conclusions: Array<string | null>) => ({ body: { check_runs: conclusions.map((conclusion) => ({ conclusion })) } });
+        const { calls } = mockFetch(
+          on("GET", /\/pulls\/\d+$/, (c) => ({ body: pr({ head: { sha: `sha${/pulls\/(\d+)/.exec(c.url)![1]}` } }) })),
+          timeline,
+          on("GET", "/commits/sha1/check-runs", checks("success", "failure")),
+          on("GET", "/commits/sha2/check-runs", checks(null, "timed_out")),
+          on("GET", "/commits/sha3/check-runs", checks("success", "cancelled", "skipped", "neutral", null)),
+          on("GET", "/commits/sha3/status", { body: { state: "failure" } }),
+          on("GET", "/commits/sha4/check-runs", checks()),
+          on("GET", "/commits/sha4/status", { body: { state: "pending" } }),
+        );
+        expect(await activity(1)).toMatchObject({ ciFailed: true });
+        expect(await activity(2)).toMatchObject({ ciFailed: true });
+        expect(await activity(3)).toMatchObject({ ciFailed: true });
+        expect(await activity(4)).toMatchObject({ ciFailed: false });
+        // A failed check is enough: the statuses are not read.
+        expect(calls.filter((c) => c.url.includes("/status"))).toHaveLength(2);
+      });
+
+      it("reads neither on drafts nor on merged or closed PRs", async () => {
+        const { calls } = mockFetch(
+          on("GET", "/pulls/1", { body: pr({ draft: true, mergeable: false }) }),
+          on("GET", "/pulls/2", { body: pr({ state: "closed", merged_at: "2026-12-01T00:00:00Z", mergeable: null }) }),
+          on("GET", "/pulls/3", { body: pr({ state: "closed", mergeable: false }) }),
+          timeline,
+        );
+        for (const n of [1, 2, 3]) expect(await activity(n)).toMatchObject({ conflict: false, ciFailed: false });
+        expect(calls.filter((c) => c.url.includes("/commits/"))).toEqual([]);
+      });
+
+      it("counts a CI it may not read as passed, and says so once", async () => {
+        const warn = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+        const fresh = new GitHub(() => [REPO]);
+        mockFetch(
+          on("GET", "/pulls/1", { body: pr() }),
+          on("GET", "/pulls/2", { body: pr({ head: { sha: "def" } }) }),
+          on("GET", "/pulls/3", { body: pr({ head: { sha: "boom" } }) }),
+          timeline,
+          on("GET", "/commits/abc/check-runs", { status: 403 }),
+          on("GET", "/commits/def/check-runs", { body: { check_runs: [] } }),
+          on("GET", "/commits/def/status", { status: 404 }),
+          on("GET", "/commits/boom/check-runs", { status: 401 }),
+        );
+        expect(await fresh.pullRequestActivity(REPO, 1)).toMatchObject({ ciFailed: false });
+        expect(await fresh.pullRequestActivity(REPO, 2)).toMatchObject({ ciFailed: false });
+        expect(warn.mock.calls.filter(([line]) => String(line).includes("cannot read the CI"))).toHaveLength(1);
+        await expect(fresh.pullRequestActivity(REPO, 3)).rejects.toBeInstanceOf(HttpError);
+      });
     });
   });
 });

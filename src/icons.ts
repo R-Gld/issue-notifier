@@ -23,6 +23,8 @@ export interface Icons {
   prMerged: string;
   prClosed: string;
   prAutoMerge: string;
+  prConflict: string;
+  ciFailed: string;
   reviewCommented: string;
   reviewChangesRequested: string;
   reviewApproved: string;
@@ -45,6 +47,8 @@ export const EMOJI_ICONS: Icons = {
   prMerged: "🟣",
   prClosed: "🔴",
   prAutoMerge: "⏩",
+  prConflict: "⚠️",
+  ciFailed: "❌",
   reviewCommented: "👀",
   reviewChangesRequested: "✏️",
   reviewApproved: "✅",
@@ -57,6 +61,8 @@ const REACTION_NAMES: Record<string, string> = {
   "✅": "white_check_mark",
   "🟣": "purple_circle",
   "🔴": "red_circle",
+  "⚠️": "warning",
+  "❌": "x",
 };
 
 /** The reaction name of an icon: `:name:` for custom emojis, a standard emoji's kChat name otherwise. */
@@ -85,6 +91,8 @@ export const GITHUB_EMOJIS: Record<keyof Icons, string> = {
   prMerged: "gh-git-merge",
   prClosed: "gh-git-pull-request-closed",
   prAutoMerge: "gh-auto-merge",
+  prConflict: "gh-conflict",
+  ciFailed: "gh-ci-failed",
   // The team's own emoji, reused when it exists: no duplicate next to the ones people put.
   reviewCommented: "reviewed",
   reviewChangesRequested: "gh-pr-changes-requested",

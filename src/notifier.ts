@@ -35,6 +35,11 @@ interface IssueCommentPayload {
   repository?: { full_name: string };
 }
 
+interface CheckSuitePayload {
+  action: string;
+  check_suite: { pull_requests?: Array<{ number: number }> };
+}
+
 interface PullRequestPayload {
   action: string;
   pull_request: {
@@ -193,6 +198,13 @@ export class Notifier {
         return this.opts.prs?.refresh(repo.repo, (payload as PullRequestPayload).pull_request.number);
       case "pull_request_review":
         return this.opts.prs?.refresh(repo.repo, (payload as PullRequestPayload).pull_request.number);
+      // A CI run done: its PRs may have failed, or recovered. GitHub lists the PRs of the same repository only.
+      case "check_suite": {
+        const { action, check_suite: suite } = payload as CheckSuitePayload;
+        if (action !== "completed") return;
+        for (const pr of suite.pull_requests ?? []) await this.opts.prs?.refresh(repo.repo, pr.number);
+        return;
+      }
       default:
         log.debug("ignored event", { event });
     }

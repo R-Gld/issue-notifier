@@ -23,6 +23,8 @@ const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
   readyAt: null,
   autoMerge: null,
   closed: null,
+  conflict: false,
+  ciFailed: false,
   ...extra,
 });
 
@@ -182,6 +184,18 @@ describe("desiredReactions", () => {
     expect(desiredReactions(activity({ state: "closed" }), github)).toEqual(["gh-git-pull-request-closed"]);
     expect(desiredReactions(activity({ draft: true, reviews: [review("a", "commented", "1")] }), github)).toEqual([]);
     expect(desiredReactions(activity({ draft: true, state: "closed" }), github)).toEqual(["gh-git-pull-request-closed"]);
+  });
+
+  it("adds a conflict, then a failed CI, after the verdict; none on drafts", () => {
+    const failing = { conflict: true, ciFailed: true };
+    expect(desiredReactions(activity({ ...failing, reviews: [review("a", "approved", "1")] }), github)).toEqual(["gh-pr-approved", "gh-conflict", "gh-ci-failed"]);
+    expect(desiredReactions(activity({ ciFailed: true }), EMOJI_ICONS)).toEqual(["x"]);
+    expect(desiredReactions(activity({ conflict: true }), EMOJI_ICONS)).toEqual(["warning"]);
+    expect(desiredReactions(activity({ ...failing, draft: true }), github)).toEqual([]);
+    // Unknown yet: kept if shown, not added otherwise.
+    expect(desiredReactions(activity({ conflict: null }), github, ["gh-conflict"])).toEqual(["gh-conflict"]);
+    expect(desiredReactions(activity({ conflict: null }), github, ["gh-pr-approved"])).toEqual([]);
+    expect(desiredReactions(activity({ conflict: false }), github, ["gh-conflict"])).toEqual([]);
   });
 
   it("uses standard emoji names without custom emojis", () => {
@@ -397,6 +411,34 @@ describe("PrFollowUp", () => {
     await prs.refresh(REPO, 7);
     expect(chat.reactionsOf("elsewhere")).toEqual([]);
     await new Notifier(config, store, chat, github).handleEvent("pull_request_review", payload("submitted"));
+  });
+
+  it("shows a conflict and a failed CI while they last, refreshed when a CI run completes", async () => {
+    const post = chat.say(CHANNEL, "u-rob", LINK, MONDAY);
+    setPr({ conflict: true, ciFailed: true });
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual(["warning", "x"]);
+    // GitHub still working out the conflict after a push: the reaction stays until it knows.
+    setPr({ conflict: null, ciFailed: true });
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual(["warning", "x"]);
+    const notifier = new Notifier(config, store, chat, github, { prs, historyDelayMs: 0 });
+    const suite = (action: string, numbers: number[]) => ({
+      action,
+      repository: { full_name: REPO },
+      check_suite: { pull_requests: numbers.map((number) => ({ number })) },
+    });
+    setPr({ conflict: false, ciFailed: false });
+    await notifier.handleEvent("check_suite", suite("requested", [42]));
+    expect(chat.reactionsOf(post.id)).toEqual(["warning", "x"]);
+    await notifier.handleEvent("check_suite", { action: "completed", repository: { full_name: REPO }, check_suite: {} });
+    expect(chat.reactionsOf(post.id)).toEqual(["warning", "x"]);
+    await notifier.handleEvent("check_suite", suite("completed", [7, 42]));
+    expect(chat.reactionsOf(post.id)).toEqual([]);
+    // Unknown while nothing was shown: nothing shown.
+    setPr({ conflict: null });
+    await prs.sweep({ remind: false });
+    expect(chat.reactionsOf(post.id)).toEqual([]);
   });
 });
 

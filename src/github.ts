@@ -32,7 +32,17 @@ export interface PrActivity {
   autoMerge: { by: string; at: string } | null;
   /** Who merged or closed the PR, and when; null while it is open (or unknown). */
   closed: { by: string; at: string } | null;
+  /**
+   * Whether an open PR ready for review conflicts with its base branch; null while GitHub is still
+   * working it out (it does so in the background after a push, or after the base branch moved).
+   */
+  conflict: boolean | null;
+  /** Whether a check or a status of an open PR ready for review failed on its last commit. */
+  ciFailed: boolean;
 }
+
+/** Check run conclusions that mean the CI failed. Cancelled runs were mostly superseded by a newer push. */
+const FAILED_CHECKS = new Set(["failure", "timed_out"]);
 
 /** An open pull request, as the pulls list gives it. */
 export interface OpenPr {
@@ -105,6 +115,8 @@ export class GitHub implements GitHubApi {
   /** Requests sent since the last `logUsage`, and how many of them were answered "unchanged". */
   private usage = { requests: 0, unchanged: 0 };
   private readonly cache: HttpCache | undefined;
+  /** Whether reading a PR's CI was already refused, to say it once. */
+  private ciDenied = false;
 
   /**
    * PRs are only linked when they belong to one of `repos`, read on each use: a rename updates it.
@@ -292,7 +304,17 @@ export class GitHub implements GitHubApi {
   }
 
   async pullRequestActivity(repo: string, number: number): Promise<PrActivity | null> {
-    let pr: { title: string; html_url: string; state: string; merged_at: string | null; draft?: boolean; user: GhActor; requested_reviewers?: GhActor[] };
+    let pr: {
+      title: string;
+      html_url: string;
+      state: string;
+      merged_at: string | null;
+      draft?: boolean;
+      user: GhActor;
+      requested_reviewers?: GhActor[];
+      mergeable?: boolean | null;
+      head: { sha: string };
+    };
     try {
       pr = await this.get(`/repos/${repo}/pulls/${number}`);
     } catch (err) {
@@ -353,6 +375,8 @@ export class GitHub implements GitHubApi {
       }
     }
     const state: PrState = pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open";
+    // Only an open PR waiting for reviews shows them: no request spent on the others.
+    const ready = state === "open" && !pr.draft;
     return {
       title: pr.title,
       url: pr.html_url,
@@ -366,7 +390,28 @@ export class GitHub implements GitHubApi {
       autoMerge,
       // A reopened PR's earlier closing no longer counts; once closed again, a later event replaces it.
       closed: state === "merged" ? merged : state === "closed" ? closed : null,
+      conflict: !ready ? false : pr.mergeable == null ? null : !pr.mergeable,
+      ciFailed: ready && (await this.ciFailed(repo, pr.head.sha)),
     };
+  }
+
+  /**
+   * Whether a check run (GitHub Actions, apps) or a commit status (other CIs) failed on a commit,
+   * each check by its last run. A token that may not read them counts as nothing failed.
+   */
+  private async ciFailed(repo: string, sha: string): Promise<boolean> {
+    try {
+      const checks = await this.get<{ check_runs: Array<{ conclusion: string | null }> }>(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
+      if (checks.check_runs.some((c) => c.conclusion && FAILED_CHECKS.has(c.conclusion))) return true;
+      const status = await this.get<{ state: string }>(`/repos/${repo}/commits/${sha}/status`);
+      // The combined state: "failure" as soon as one status failed or errored.
+      return status.state === "failure";
+    } catch (err) {
+      if (!(err instanceof HttpError && (err.status === 403 || err.status === 404))) throw err;
+      if (!this.ciDenied) log.warn("cannot read the CI of pull requests: the token needs read access to checks and commit statuses", { repo, err });
+      this.ciDenied = true;
+      return false;
+    }
   }
 
   async duplicateOf(repo: string, number: number): Promise<number | null> {
