@@ -42,7 +42,7 @@ export interface PrActivity {
 }
 
 /** Check run conclusions that mean the CI failed. Cancelled runs were mostly superseded by a newer push. */
-const FAILED_CHECKS = new Set(["failure", "timed_out"]);
+export const FAILED_CHECKS: ReadonlySet<string> = new Set(["failure", "timed_out"]);
 
 /** An open pull request, as the pulls list gives it. */
 export interface OpenPr {

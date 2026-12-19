@@ -119,7 +119,7 @@ The repository's `compose.yml` is the same as above, plus `build: .`.
    - Payload URL: `https://<your-host>/webhook`
    - Content type: `application/json`
    - Secret: the value of `GITHUB_WEBHOOK_SECRET`
-   - Events: *Let me select individual events* → **Issues**, **Issue comments**, **Pull requests** (and **Pull request reviews** and **Check suites** for the [pull request follow-up](#pull-request-follow-up))
+   - Events: *Let me select individual events* → **Issues**, **Issue comments**, **Pull requests** (and **Pull request reviews**, **Check suites** and **Check runs** for the [pull request follow-up](#pull-request-follow-up))
 
    GitHub sends a ping right away; it shows up in the logs as `webhook ping received`.
 
@@ -183,7 +183,7 @@ pullRequests:
   - the author pushed new commits, answered or requested a review since: the reviewers again. Rebases (force-pushes of rewritten commits, which keep their author date) and merges of the base branch do not count.
 
   Drafts get neither reminders nor review reactions (those already put are removed): a PR announced as a draft starts waiting when it is marked ready for review. Merged and closed PRs are no longer followed.
-- Reactions and thread replies are refreshed on the schedule and right away on `pull_request` webhooks (merge, closing, pushes…) and when a CI run completes (**Check suites** event; PRs from forks only on the schedule). A conflict caused by another PR merged into the base branch shows at the next scheduled run. A review only reaches the bot through the **Pull request reviews** webhook event: tick it, or approvals wait for the next scheduled run (office hours only). A restart only refreshes reactions: reminders wait for the schedule, so none is posted at night.
+- Reactions and thread replies are refreshed on the schedule and right away on `pull_request` webhooks (merge, closing, pushes…) when a job fails (**Check runs** event: the ❌ shows without waiting for the rest of the workflow) and when a workflow completes (**Check suites** event: the ❌ goes away once all is green again). PRs from forks only on the schedule. A conflict caused by another PR merged into the base branch shows at the next scheduled run. A review only reaches the bot through the **Pull request reviews** webhook event: tick it, or approvals wait for the next scheduled run (office hours only). A restart only refreshes reactions: reminders wait for the schedule, so none is posted at night.
 
 #### PR status command
 

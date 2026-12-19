@@ -435,6 +435,26 @@ describe("PrFollowUp", () => {
     expect(chat.reactionsOf(post.id)).toEqual(["warning", "x"]);
     await notifier.handleEvent("check_suite", suite("completed", [7, 42]));
     expect(chat.reactionsOf(post.id)).toEqual([]);
+    // A job failing shows right away; other jobs done wait for their suite.
+    const run = (action: string, conclusion: string | null, numbers = [42]) => ({
+      action,
+      repository: { full_name: REPO },
+      check_run: { conclusion, pull_requests: numbers.map((number) => ({ number })) },
+    });
+    setPr({ ciFailed: true });
+    for (const ignored of [run("created", null), run("rerequested", "failure"), run("completed", "success"), run("completed", "cancelled"), run("completed", null)]) {
+      await notifier.handleEvent("check_run", ignored);
+      expect(chat.reactionsOf(post.id)).toEqual([]);
+    }
+    await notifier.handleEvent("check_run", { action: "completed", repository: { full_name: REPO }, check_run: { conclusion: "failure" } });
+    expect(chat.reactionsOf(post.id)).toEqual([]);
+    await notifier.handleEvent("check_run", run("completed", "timed_out"));
+    expect(chat.reactionsOf(post.id)).toEqual(["x"]);
+    setPr({});
+    await notifier.handleEvent("check_suite", suite("completed", [42]));
+    setPr({ ciFailed: true });
+    await notifier.handleEvent("check_run", run("completed", "failure"));
+    expect(chat.reactionsOf(post.id)).toEqual(["x"]);
     // Unknown while nothing was shown: nothing shown.
     setPr({ conflict: null });
     await prs.sweep({ remind: false });
