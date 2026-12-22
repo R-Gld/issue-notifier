@@ -265,6 +265,7 @@ Each error the bot logs (kChat or GitHub unreachable, a channel it cannot read, 
 
 - At most one message per problem an hour: the next one says how many times it happened since (`3 times, from 22/12 04:37 to 22/12 04:57`).
 - Kept in the database until sent. An alert raised while kChat is down, or right before the bot exits (a startup that cannot reach kChat, a crash), is sent once kChat answers again, by the same run (it tries every 5 minutes) or the next one.
+- They are also told when a new version runs, once the bot has started for good: `🚀 **issue-notifier**: updated from 1.13.1 to **1.14.0** · release notes`. Only released images say so (CI passes the tag's version to the image); a restart on the same version, a local run or a branch build say nothing.
 - The bot cannot tell about being down altogether (server off, container stopped): watch `/health` with an uptime monitor for that.
 
 ### Running without webhooks

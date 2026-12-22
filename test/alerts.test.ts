@@ -13,8 +13,8 @@ describe("Alerter", () => {
   let now: number;
   let stop: () => void;
   const dms = (user = "u-romain") => chat.posts.filter((p) => p.channelId === `dm/${user}`).map((p) => p.message);
-  const alerter = (alerts: Record<string, unknown> | null = { notify: ["@romain.galland"] }, locale = "fr") =>
-    new Alerter(testConfig({ ...(alerts && { alerts }), locale }), store, chat, { now: () => new Date(now) });
+  const alerter = (alerts: Record<string, unknown> | null = { notify: ["@romain.galland"] }, locale = "fr", version?: string) =>
+    new Alerter(testConfig({ ...(alerts && { alerts }), locale }), store, chat, { now: () => new Date(now), version });
   const started = (a: Alerter) => {
     stop = a.start();
     return a;
@@ -195,6 +195,60 @@ describe("Alerter", () => {
     a.record("error", "boom");
     await a.flush();
     expect(store.pendingAlerts()[0]!.firstAt).toBeGreaterThanOrEqual(before);
+  });
+
+  describe("deployments", () => {
+    const notes = (v: string, label = "notes de version") => `[${label}](https://github.com/R-Gld/issue-notifier/releases/tag/v${v})`;
+    const run = async (version: string | undefined, locale = "fr") => {
+      stop();
+      const a = started(alerter({ notify: ["romain.galland"] }, locale, version));
+      await a.flush();
+      a.started();
+      await a.flush();
+      return a;
+    };
+
+    it("tells about a new version once the bot has started, once", async () => {
+      stop();
+      const a = started(alerter({ notify: ["romain.galland"] }, "fr", "1.14.0"));
+      await a.flush();
+      expect(dms()).toEqual([]); // not started yet: it may still exit
+      a.started();
+      await a.flush();
+      expect(dms()).toEqual([`🚀 **issue-notifier** : **1.14.0** déployé · ${notes("1.14.0")}`]);
+      await run("1.14.0"); // a restart
+      expect(dms()).toHaveLength(1);
+      await run("1.14.1", "en");
+      expect(dms()[1]).toBe(`🚀 **issue-notifier**: updated from 1.14.0 to **1.14.1** · ${notes("1.14.1", "release notes")}`);
+    });
+
+    it("tells nothing of a local run or a branch build", async () => {
+      for (const version of [undefined, "dev", "main", "pr-28"]) await run(version);
+      expect(dms()).toEqual([]);
+      expect(store.meta("toldVersion")).toBeNull();
+    });
+
+    it("tells once kChat answers, and with the alerts due", async () => {
+      const down = vi.spyOn(chat, "createPost").mockRejectedValue(new TypeError("fetch failed"));
+      const a = await run("1.14.0");
+      log.error("cannot resolve kChat channel");
+      await a.flush();
+      expect(store.meta("toldVersion")).toBeNull();
+      down.mockRestore();
+      await a.flush();
+      expect(dms().map((m) => m.split("\n")[0])).toEqual([`🚀 **issue-notifier** : **1.14.0** déployé · ${notes("1.14.0")}`, "🚨 **issue-notifier** : cannot resolve kChat channel"]);
+      expect(store.meta("toldVersion")).toBe("1.14.0");
+    });
+
+    it("tells nobody without people to notify", async () => {
+      stop();
+      const warn = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const a = alerter(null, "fr", "1.14.0");
+      a.started();
+      await a.flush();
+      expect(chat.posts).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 
   it("stops listening when stopped", async () => {

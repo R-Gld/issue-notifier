@@ -7,7 +7,9 @@ COPY src ./src
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund --offline
 
 FROM node:22-slim
-ENV NODE_ENV=production TZ=Europe/Zurich
+# Set by CI from the git tag: the bot tells about a new version once deployed.
+ARG VERSION=dev
+ENV NODE_ENV=production TZ=Europe/Zurich APP_VERSION=$VERSION
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

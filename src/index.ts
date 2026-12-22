@@ -15,7 +15,7 @@ const config = loadConfig();
 const store = new Store(config.dbPath, config.repos[0]!.repo);
 const kchat = new KChat(config.kchat);
 // Started first: a problem at startup, even one that makes the bot exit, is alerted about.
-const alerter = new Alerter(config, store, kchat);
+const alerter = new Alerter(config, store, kchat, { version: process.env.APP_VERSION });
 const stopAlerts = alerter.start();
 for (const event of ["uncaughtException", "unhandledRejection"] as const)
   process.on(event, (err: unknown) => {
@@ -58,7 +58,11 @@ const server = createApp({
   command: prs && config.kchat.commandTokens.length ? { tokens: config.kchat.commandTokens, prs } : undefined,
 });
 if (config.kchat.commandTokens.length && !prs) log.warn("KCHAT_COMMAND_TOKEN is set but no pullRequests channel is configured: the PR status command is off");
-server.listen(config.port, config.host, () => log.info("listening", { host: config.host, port: config.port }));
+server.listen(config.port, config.host, () => {
+  log.info("listening", { host: config.host, port: config.port, version: process.env.APP_VERSION });
+  // Started for good: a new version is told about.
+  alerter.started();
+});
 if (!config.github.webhookSecret) log.info("webhooks off (no GITHUB_WEBHOOK_SECRET): the reconcile alone reports activity", { cron: config.reconcile.cron });
 
 void notifier.enqueue("startup reconcile", () => notifier.reconcile());

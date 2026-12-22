@@ -156,6 +156,10 @@ export class Store {
         body TEXT NOT NULL,
         used_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS alerts (
         msg TEXT PRIMARY KEY,
         details TEXT,
@@ -507,6 +511,15 @@ export class Store {
       .prepare(`UPDATE alerts SET count = count - @count, sent_at = @at, first_at = CASE WHEN count > @count THEN last_at ELSE first_at END WHERE msg = @msg`)
       .run({ count, at, msg });
     this.db.prepare(`DELETE FROM alerts WHERE count = 0 AND sent_at < ?`).run(at - forgetMs);
+  }
+
+  /** A value the bot keeps for itself, or null. */
+  meta(key: string): string | null {
+    return (this.db.prepare(`SELECT value FROM meta WHERE key = ?`).get(key) as { value: string } | undefined)?.value ?? null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db.prepare(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`).run(key, value);
   }
 
   close(): void {

@@ -17,7 +17,7 @@ function renderAll(m: Messages): string[] {
     const args = key === "closedDuplicateOf" ? [7, "B"] : ["A", "B", "C"];
     out.push((v as (...a: unknown[]) => string)(...args));
   }
-  out.push(m.transferred(null, "B"));
+  out.push(m.transferred(null, "B"), m.deployed(null, "B"));
   for (const wait of ["review", "rereview", "changes", "merge"] as const) out.push(m.prReminder(wait, "@b", false), m.prReminder(wait, "", true));
   const s = m.prStatus;
   out.push(s.title, s.toReview(2), s.mine(1), s.nothingToReview, s.noneOfYours, s.allClear, s.sent, s.failed, ...Object.values(s.state), s.blocked, s.conflict, s.ciFailed);
