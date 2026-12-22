@@ -51,6 +51,7 @@ describe("config", () => {
       lookbackDays: 30,
       statusIcons: {},
       monthlyReport: true,
+      recapCron: "0 9 * * 1-5",
     });
     expect(() => testConfig({ pullRequests: { channels: [] } })).toThrow();
     expect(() => testConfig({ pullRequests: { channels: ["x"], remindAfterDays: 0.5 } })).toThrow();

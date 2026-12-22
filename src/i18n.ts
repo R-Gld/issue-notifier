@@ -134,6 +134,14 @@ export interface Messages {
     unknownUser: (user: string) => string;
     /** Ephemeral answer to an argument the command does not take. */
     usage: (command: string) => string;
+    /** The morning recap: ephemeral answers to `/command recap…`, and the line ending each recap. */
+    recap: {
+      on: (command: string) => string;
+      off: (command: string) => string;
+      isOn: (command: string) => string;
+      isOff: (command: string) => string;
+      footer: (command: string) => string;
+    };
   };
   /** The 🆙 posted under a PR announcement that waits, with the people it waits on; `blocked`: approved, not mergeable. */
   prReminder: (wait: PrWait, mentions: string, blocked: boolean) => string;
@@ -273,7 +281,15 @@ const en = (i: Icons): Messages => ({
     },
     unannounced: { title: (n) => `**Not announced yet** (${n})`, ready: "📣 open, not announced" },
     unknownUser: (u) => `⚠️ There is no @${u} on kChat.`,
-    usage: (c) => `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's, \`${c} stats\` for your stats.`,
+    usage: (c) =>
+      `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's, \`${c} stats\` for your stats, \`${c} recap on\` or \`off\` for your morning recap.`,
+    recap: {
+      on: (c) => `☀️ You will get your pull requests by direct message on business-day mornings, when one waits on you, except while you are away (holidays in your kChat status). \`${c} recap off\` to stop.`,
+      off: (c) => `🌙 No more morning recap. \`${c} recap on\` to get it again.`,
+      isOn: (c) => `☀️ Your morning recap is on. \`${c} recap off\` to stop it.`,
+      isOff: (c) => `🌙 Your morning recap is off. \`${c} recap on\` to get your pull requests by direct message on business-day mornings.`,
+      footer: (c) => `_☀️ Morning recap · \`${c} recap off\` to stop it_`,
+    },
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge enabled by ${by}`,
   prRereviewRequested: (reviewer, by) => `🔁 ${reviewer}, ${by} asks for your review again`,
@@ -410,7 +426,15 @@ const fr = (i: Icons): Messages => ({
     },
     unannounced: { title: (n) => `**Pas encore annoncées** (${n})`, ready: "📣 ouverte, pas annoncée" },
     unknownUser: (u) => `⚠️ Personne ne s'appelle @${u} sur kChat.`,
-    usage: (c) => `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe, \`${c} stats\` pour tes stats.`,
+    usage: (c) =>
+      `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe, \`${c} stats\` pour tes stats, \`${c} recap on\` ou \`off\` pour ton récap du matin.`,
+    recap: {
+      on: (c) => `☀️ Tu recevras tes PR en message privé chaque matin de jour ouvré, quand l'une t'attend, sauf pendant tes absences (congés dans ton statut kChat). \`${c} recap off\` pour l'arrêter.`,
+      off: (c) => `🌙 Plus de récap du matin. \`${c} recap on\` pour le recevoir à nouveau.`,
+      isOn: (c) => `☀️ Ton récap du matin est activé. \`${c} recap off\` pour l'arrêter.`,
+      isOff: (c) => `🌙 Ton récap du matin est désactivé. \`${c} recap on\` pour recevoir tes PR en message privé chaque matin de jour ouvré.`,
+      footer: (c) => `_☀️ Récap du matin · \`${c} recap off\` pour l'arrêter_`,
+    },
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge activé par ${by}`,
   prRereviewRequested: (reviewer, by) => `🔁 ${reviewer}, ${by} te redemande une review`,

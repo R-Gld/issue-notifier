@@ -202,12 +202,21 @@ It takes one optional argument:
 | `/pr-status @someone` | the same for someone else, in the third person (an unknown username says so) |
 | `/pr-status team` (or `équipe`, `all`, `tous`) | every followed PR, by whom it waits on: reviewers (with who), authors (with who), then drafts |
 | `/pr-status stats` | your [statistics](#monthly-report), this month so far against the last: your PRs merged, how long they waited for a first review and until merged, your reviews and your share of the team's |
+| `/pr-status recap on` (or `off`) | none: turns your [morning recap](#morning-recap) on or off; `/pr-status recap` tells whether it is on |
 
 Anything else gets the usage, only to whoever typed it. GitHub is asked about 8 PRs at a time.
 
 Every view ends with the open PRs **not announced yet**, drafts included, when there are any: one's own, or everyone's in the team view. They are looked for in the repositories announced in the PR channels, among those opened since the oldest announcement the follow-up knows (an older one may have been announced before it started).
 
 When GitHub's rate limit is reached, the direct message says so, with the time requests are allowed again.
+
+#### Morning recap
+
+Whoever types `/pr-status recap on` gets their status by direct message on business-day mornings (`pullRequests.recapCron`, default `0 9 * * 1-5`, in `reconcile.timezone`), ending with how to stop it (`/pr-status recap off`). Nobody gets it without asking.
+
+- Only when something waits on them: a PR to review, one of theirs with comments to address or ready to merge, or one not announced yet. Otherwise nothing is sent.
+- Not while they are away: a **scheduled absence** in their kChat status (the holidays one sets in kChat, until its end) or **out of office**. They find their status with `/pr-status` when back.
+- Once a day. A restart does not send it: a recap missed because the bot was down at 9:00 is skipped. Someone no longer on kChat (deleted or deactivated) is unsubscribed.
 
 #### Monthly report
 

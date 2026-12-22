@@ -93,11 +93,21 @@ if (prs && config.pullRequests?.monthlyReport) {
   });
 }
 
+// Not at startup: a deploy in the afternoon would send everyone their morning recap.
+let recapCron: Cron | undefined;
+if (prs && config.pullRequests) {
+  recapCron = new Cron(config.pullRequests.recapCron, { timezone: config.reconcile.timezone }, () => {
+    void notifier.enqueue("morning recap", () => prs.morningRecap());
+  });
+  log.info("morning recap scheduled", { cron: config.pullRequests.recapCron, next: recapCron.nextRun() });
+}
+
 function shutdown(signal: string) {
   log.info("shutting down", { signal });
   cron.stop();
   prCron?.stop();
   reportCron?.stop();
+  recapCron?.stop();
   clearInterval(usage);
   stopAlerts();
   server.close(() => {

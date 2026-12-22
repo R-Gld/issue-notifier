@@ -239,6 +239,39 @@ describe("KChat custom emojis", () => {
       expect(await kchat.userId("nobody")).toBeNull();
     });
 
+    it("tells a user's name, and whether they are away: scheduled absence or out of office", async () => {
+      vi.useFakeTimers({ now: Date.parse("2026-12-22T10:00:00Z"), toFake: ["Date"] });
+      const holidays = { text: "En congé pour Noël", emoji: "palm_tree", duration: "date_and_time", expires_at: "2027-01-04T00:00:00Z", scheduled_absence: true };
+      const users: Record<string, object> = {
+        // As kChat serves it, then as Mattermost does (JSON), past and endless absences.
+        u1: { username: "romain", props: { customStatus: holidays } },
+        u2: { username: "jane", props: { customStatus: JSON.stringify(holidays) } },
+        u3: { username: "past", props: { customStatus: { ...holidays, expires_at: "2026-12-21T00:00:00Z" } } },
+        u4: { username: "endless", props: { customStatus: { scheduled_absence: true, duration: "dont_clear" } } },
+        // A custom status that is no absence, garbage, none at all, out of office, deactivated.
+        u5: { username: "lunch", props: { customStatus: { text: "lunch", expires_at: "2027-01-04T00:00:00Z" } } },
+        u6: { username: "garbage", props: { customStatus: "{not json" } },
+        u7: { username: "plain", props: { customStatus: "\"busy\"" } },
+        u8: { username: "ooo" },
+        u9: { username: "left", delete_at: 123 },
+      };
+      const { calls } = mockFetch(
+        on("GET", /\/users\/u\d\/status$/, (c) => ({ body: { status: c.url.includes("/u8/") ? "ooo" : "online" } })),
+        on("GET", /\/users\/u\d$/, (c) => ({ body: users[c.url.split("/").at(-1)!] })),
+        on("GET", "/users/u404", { status: 404 }),
+        on("GET", "/users/u500", { status: 500 }),
+      );
+      const absent = async (id: string) => (await kchat.presence(id))?.absent;
+      expect(await kchat.presence("u1")).toEqual({ username: "romain", absent: true });
+      expect([await absent("u2"), await absent("u3"), await absent("u4")]).toEqual([true, false, true]);
+      expect([await absent("u5"), await absent("u6"), await absent("u7"), await absent("u8")]).toEqual([false, false, false, true]);
+      expect(await kchat.presence("u9")).toBeNull();
+      expect(await kchat.presence("u404")).toBeNull();
+      await expect(kchat.presence("u500")).rejects.toBeInstanceOf(HttpError);
+      expect(calls.filter((c) => c.url.endsWith("/u9/status"))).toEqual([]);
+      vi.useRealTimers();
+    });
+
     it("opens the direct channel with a user", async () => {
       const { calls } = mockFetch(on("GET", "/users/me", { body: { id: "bot1" } }), on("POST", "/channels/direct", { status: 201, body: { id: "dm1" } }));
       expect(await kchat.directChannel("u2")).toBe("dm1");

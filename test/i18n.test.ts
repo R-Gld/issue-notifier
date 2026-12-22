@@ -25,6 +25,7 @@ function renderAll(m: Messages): string[] {
   out.push(s.thread, s.other.title("jane"), s.other.mine(1), s.other.nothingToReview, s.other.noneOfYours, s.other.allClear("jane"));
   out.push(s.team.title, s.team.reviewers(1), s.team.authors(2), s.team.drafts(3), s.team.none, s.team.allClear, s.unknownUser("x"), s.usage("/pr"));
   out.push(s.unannounced.title(2), s.unannounced.ready, s.rateLimited("18:10"), s.rateLimited(null));
+  out.push(...Object.values(s.recap).map((f) => f("/pr")));
   return out;
 }
 

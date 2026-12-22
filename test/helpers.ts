@@ -3,7 +3,7 @@ import { buildConfig, type Config } from "../src/config.ts";
 import type { GhIssue, HistoryEvent, IssueSnapshot, LinkedPr } from "../src/domain.ts";
 import type { GitHubApi, IssueLookup, OpenPr, PrActivity } from "../src/github.ts";
 import { HttpError } from "../src/http.ts";
-import { PostMissingError, type Chat, type ChatPost } from "../src/kchat.ts";
+import { PostMissingError, type Chat, type ChatPost, type Presence } from "../src/kchat.ts";
 
 export const REPO = "acme/widgets";
 export const OTHER_REPO = "acme/gadgets";
@@ -139,6 +139,13 @@ export class FakeChat implements Chat {
 
   async userExists(username: string): Promise<boolean> {
     return [...this.users.values()].includes(username);
+  }
+
+  /** Users on a scheduled absence. */
+  absent = new Set<string>();
+  async presence(userId: string): Promise<Presence | null> {
+    const username = this.users.get(userId);
+    return username ? { username, absent: this.absent.has(userId) } : null;
   }
 
   async userId(username: string): Promise<string | null> {
