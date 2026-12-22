@@ -83,6 +83,8 @@ export interface Messages {
   /** Thread replies under a PR announcement, `by` being a rendered GitHub user. */
   prApprovedBy: (by: string) => string;
   prAutoMergeBy: (by: string) => string;
+  /** `reviewer`: a kChat mention, or a rendered GitHub user when they are not in the team. */
+  prRereviewRequested: (reviewer: string, by: string) => string;
   prMergedBy: (by: string) => string;
   prClosedBy: (by: string) => string;
   /** Answer to the PR status slash command, sent as a direct message. */
@@ -274,6 +276,7 @@ const en = (i: Icons): Messages => ({
     usage: (c) => `Usage: \`${c}\` for your pull requests, \`${c} @someone\` for theirs, \`${c} team\` for the whole team's, \`${c} stats\` for your stats.`,
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge enabled by ${by}`,
+  prRereviewRequested: (reviewer, by) => `🔁 ${reviewer}, ${by} asks for your review again`,
   prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
   prClosedBy: (by) => `${i.prClosed} Closed without merge by ${by}`,
   prReminder: (wait, mentions, blocked) =>
@@ -410,6 +413,7 @@ const fr = (i: Icons): Messages => ({
     usage: (c) => `Utilisation : \`${c}\` pour tes PR, \`${c} @quelqu'un\` pour les siennes, \`${c} équipe\` pour celles de toute l'équipe, \`${c} stats\` pour tes stats.`,
   },
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge activé par ${by}`,
+  prRereviewRequested: (reviewer, by) => `🔁 ${reviewer}, ${by} te redemande une review`,
   prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,
   prClosedBy: (by) => `${i.prClosed} Fermée sans merge par ${by}`,
   prReminder: (wait, mentions, blocked) =>

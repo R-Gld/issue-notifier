@@ -19,6 +19,7 @@ const activity = (extra: Partial<PrActivity> = {}): PrActivity => ({
   author: "pr-author",
   requestedReviewers: [],
   reviews: [],
+  rerequests: [],
   authorActiveAt: null,
   readyAt: null,
   autoMerge: null,
@@ -862,6 +863,29 @@ describe("PrFollowUp, edge cases", () => {
       await prs.refresh(REPO, 1);
       await prs.sweep({ remind: false });
       expect(chat.replies(post.id)).toEqual(["✅ Approuvée par **alice-dev**", "✅ Approuvée par **ClementKunz**", "🟣 Mergée par **rob-dev**"]);
+    });
+
+    it("mentions a reviewer asked for their review again, once, in the thread", async () => {
+      prs = setup({}, { team: { "rob-dev": "rob.dev", "alice-dev": "Alice.Dev" } });
+      const post = chat.say(CHANNEL, "u-rob", PR(1), MONDAY);
+      const changes = review("alice-dev", "changes_requested", at(MONDAY + 1000));
+      setPr(1, { reviews: [changes] });
+      await prs.sweep({ remind: false });
+      // Asked again of alice (in the team) and of bob (not in it: named, not mentioned).
+      const rerequests = [
+        { reviewer: "alice-dev", by: "rob-dev", at: at(MONDAY + 2000) },
+        { reviewer: "bob", by: "rob-dev", at: at(MONDAY + 3000) },
+      ];
+      setPr(1, { reviews: [changes, review("bob", "commented", at(MONDAY + 1500))], rerequests });
+      await prs.refresh(REPO, 1); // the webhook
+      await prs.sweep({ remind: false });
+      setPr(1, { reviews: [changes, review("bob", "commented", at(MONDAY + 1500)), approved("alice-dev", MONDAY + 4000)], rerequests });
+      await prs.sweep({ remind: false });
+      expect(chat.replies(post.id)).toEqual([
+        "🔁 @alice.dev, **rob-dev** te redemande une review",
+        "🔁 **bob**, **rob-dev** te redemande une review",
+        "✅ Approuvée par **alice-dev**",
+      ]);
     });
 
     it("reports a PR closed without merge, and nothing for comments or change requests", async () => {

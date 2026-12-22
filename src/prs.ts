@@ -387,14 +387,19 @@ export class PrFollowUp {
   }
 
   /**
-   * Replies in the announcement's thread for each approval, then for the merge or closing, that
-   * happened since the last ones posted. Nobody is mentioned: it is the thread's history.
+   * Replies in the announcement's thread for each approval, review asked again, auto-merge, then
+   * the merge or closing, that happened since the last ones posted. Only a reviewer asked again is
+   * mentioned (when in the team): the rest is the thread's history.
    */
   private async postEvents(channel: PrChannelConfig, post: PrPostRow, pr: PrActivity): Promise<void> {
     if (!post.eventsAt) return this.store.updatePrPost(post.postId, { eventsAt: this.now().toISOString() });
     const t = messages(channel.locale, this.icons);
     const bold = (login: string) => `**${login}**`;
     const events = pr.reviews.filter((r) => r.state === "approved").map((r) => ({ at: r.at, message: t.prApprovedBy(bold(r.user)) }));
+    for (const q of pr.rerequests) {
+      const name = this.config.team.get(q.reviewer.toLowerCase());
+      events.push({ at: q.at, message: t.prRereviewRequested(name ? `@${name.toLowerCase()}` : bold(q.reviewer), bold(q.by)) });
+    }
     if (pr.autoMerge) events.push({ at: pr.autoMerge.at, message: t.prAutoMergeBy(bold(pr.autoMerge.by)) });
     if (pr.closed) events.push({ at: pr.closed.at, message: (pr.state === "merged" ? t.prMergedBy : t.prClosedBy)(bold(pr.closed.by)) });
     for (const e of events.filter((e) => e.at > post.eventsAt!).sort((a, b) => a.at.localeCompare(b.at))) {

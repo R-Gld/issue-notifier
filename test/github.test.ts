@@ -356,6 +356,7 @@ describe("GitHub polling helpers", () => {
           { user: "alice-dev", state: "commented", at: "2026-12-01T12:00:00Z" },
           { user: "rob-dev", state: "changes_requested", at: "2026-12-02T09:00:00Z" },
         ],
+        rerequests: [],
         authorActiveAt: "2026-12-03T09:00:00Z",
         readyAt: "2026-12-01T07:00:00Z",
         autoMerge: null,
@@ -432,6 +433,34 @@ describe("GitHub polling helpers", () => {
       expect(await active(13)).toBe("2026-12-03T00:00:00Z");
       expect(await active(14)).toBeNull();
       expect(await gh.pullRequestActivity(REPO, 15)).toMatchObject({ authorActiveAt: null, readyAt: null });
+    });
+
+    it("tells whose review is asked again, by whom and when, not the first requests", async () => {
+      const ask = (reviewer: ReturnType<typeof actor> | null, by: string, at: string) => ({ event: "review_requested", actor: actor(by), requested_reviewer: reviewer, created_at: at });
+      const reviewed = (login: string, state: string, at: string) => ({ event: "reviewed", user: actor(login), state, submitted_at: at });
+      withCi(
+        on("GET", "/pulls/5", { body: pr() }),
+        on("GET", "/issues/5/timeline", {
+          body: [
+            // The first requests: nobody had reviewed yet.
+            ask(actor("Rob-Dev"), "pr-author", "2026-12-01T08:00:00Z"),
+            ask(actor("alice-dev"), "pr-author", "2026-12-01T08:00:00Z"),
+            reviewed("rob-dev", "CHANGES_REQUESTED", "2026-12-02T09:00:00Z"),
+            // Asked again after reviewing, by the author then by someone else; alice never reviewed.
+            ask(actor("Rob-Dev"), "pr-author", "2026-12-03T09:00:00Z"),
+            ask(actor("alice-dev"), "pr-author", "2026-12-03T09:00:00Z"),
+            ask(actor("rob-dev"), "jane-gh", "2026-12-04T09:00:00Z"),
+            // A team (no reviewer), a bot (its reviews never count), and a request with no actor.
+            ask(null, "pr-author", "2026-12-05T09:00:00Z"),
+            ask(actor("copilot", "Bot"), "pr-author", "2026-12-05T09:00:00Z"),
+            { event: "review_requested", actor: null, requested_reviewer: actor("rob-dev"), created_at: "2026-12-05T09:00:00Z" },
+          ],
+        }),
+      );
+      expect((await gh.pullRequestActivity(REPO, 5))!.rerequests).toEqual([
+        { reviewer: "Rob-Dev", by: "pr-author", at: "2026-12-03T09:00:00Z" },
+        { reviewer: "rob-dev", by: "jane-gh", at: "2026-12-04T09:00:00Z" },
+      ]);
     });
 
     it("tells who merged or closed the PR, and when", async () => {
