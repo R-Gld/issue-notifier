@@ -123,7 +123,7 @@ export async function resolveIcons(
     if (!(await ensureEmoji(chat, name, image))) missing.push(name);
   }
   if (missing.length) {
-    log.warn("GitHub icons unavailable, using standard emojis: the next startup tries again", { missing });
+    log.error("GitHub icons unavailable, using standard emojis: the next startup tries again", { missing });
     return EMOJI_ICONS;
   }
   return Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([key, name]) => [key, `:${name}:`])) as unknown as Icons;

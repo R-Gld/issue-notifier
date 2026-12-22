@@ -79,6 +79,15 @@ const fileSchema = z.object({
       timezone: z.string().default("Europe/Zurich"),
     })
     .default({ cron: "0 6 * * *", timezone: "Europe/Zurich" }),
+  /** People told in direct messages about the problems the bot logs. Off when absent. */
+  alerts: z
+    .object({
+      /** kChat usernames. */
+      notify: z.array(z.string().min(1)).min(1),
+      /** `error`: errors only. `warn`: warnings too. */
+      level: z.enum(["error", "warn"]).default("error"),
+    })
+    .optional(),
   /** Channels where people announce pull requests: the bot follows them up. Off when absent. */
   pullRequests: z
     .object({
@@ -175,6 +184,10 @@ export interface Config {
   reconcile: { cron: string; timezone: string };
   /** Follow-up of announced pull requests; null when no channel is configured. */
   pullRequests: PrConfig | null;
+  /** Who is told about problems, and which; null when nobody. */
+  alerts: { notify: string[]; level: "error" | "warn" } | null;
+  /** Default language, of alerts among others. */
+  locale: Locale;
   dbPath: string;
   port: number;
   host: string;
@@ -212,6 +225,8 @@ export function buildConfig(file: unknown, env: NodeJS.ProcessEnv): Config {
           })),
         }
       : null,
+    alerts: f.alerts ? { notify: f.alerts.notify.map((u) => u.replace(/^@/, "")), level: f.alerts.level } : null,
+    locale: f.locale,
     dbPath: e.DB_PATH,
     port: e.PORT,
     host: e.HOST,

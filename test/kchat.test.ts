@@ -235,6 +235,8 @@ describe("KChat custom emojis", () => {
       expect(await kchat.userExists("jane.doe")).toBe(true);
       expect(await kchat.userExists("nobody")).toBe(false);
       await expect(kchat.userExists("x")).rejects.toBeInstanceOf(HttpError);
+      expect(await kchat.userId("jane.doe")).toBe("u1");
+      expect(await kchat.userId("nobody")).toBeNull();
     });
 
     it("opens the direct channel with a user", async () => {

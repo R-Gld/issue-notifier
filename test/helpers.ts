@@ -141,6 +141,10 @@ export class FakeChat implements Chat {
     return [...this.users.values()].includes(username);
   }
 
+  async userId(username: string): Promise<string | null> {
+    return [...this.users].find(([, name]) => name === username)?.[0] ?? null;
+  }
+
   async removeReaction(postId: string, emoji: string): Promise<void> {
     this.reactions.get(postId)?.delete(emoji);
   }

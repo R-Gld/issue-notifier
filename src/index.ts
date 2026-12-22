@@ -1,4 +1,5 @@
 import { Cron } from "croner";
+import { Alerter } from "./alerts.ts";
 import { loadConfig } from "./config.ts";
 import { GitHub } from "./github.ts";
 import { resolveIcons } from "./icons.ts";
@@ -13,6 +14,14 @@ const config = loadConfig();
 // Rows from the single-repository era belong to the first configured repository.
 const store = new Store(config.dbPath, config.repos[0]!.repo);
 const kchat = new KChat(config.kchat);
+// Started first: a problem at startup, even one that makes the bot exit, is alerted about.
+const alerter = new Alerter(config, store, kchat);
+const stopAlerts = alerter.start();
+for (const event of ["uncaughtException", "unhandledRejection"] as const)
+  process.on(event, (err: unknown) => {
+    log.error("crashed", { event, err });
+    process.exit(1);
+  });
 const github = new GitHub(
   () => config.repos.map((r) => r.repo),
   config.github.token,
@@ -86,6 +95,7 @@ function shutdown(signal: string) {
   prCron?.stop();
   reportCron?.stop();
   clearInterval(usage);
+  stopAlerts();
   server.close(() => {
     store.close();
     process.exit(0);

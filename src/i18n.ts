@@ -28,6 +28,10 @@ export interface Messages {
   dateLocale: string;
   /** Separator between a field name and its value. */
   colon: string;
+  /** When a problem alerted about happened, once. */
+  alertOnce: (at: string) => string;
+  /** When a problem alerted about happened, several times. */
+  alertRepeated: (count: number, from: string, to: string) => string;
   field: {
     status: string;
     type: string;
@@ -169,6 +173,8 @@ const en = (i: Icons): Messages => ({
     nothing: "_No announced pull request in that period._",
   },
   dateLocale: "en-GB",
+  alertOnce: (at) => `At ${at}`,
+  alertRepeated: (count, from, to) => `${count} times, from ${from} to ${to}`,
   colon: ": ",
   field: {
     status: "Status",
@@ -298,6 +304,8 @@ const fr = (i: Icons): Messages => ({
     nothing: "_Aucune PR annoncée sur cette période._",
   },
   dateLocale: "fr-CH",
+  alertOnce: (at) => `Le ${at}`,
+  alertRepeated: (count, from, to) => `${count} fois, du ${from} au ${to}`,
   colon: " : ",
   field: {
     status: "Statut",

@@ -156,6 +156,14 @@ export class Store {
         body TEXT NOT NULL,
         used_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS alerts (
+        msg TEXT PRIMARY KEY,
+        details TEXT,
+        count INTEGER NOT NULL,
+        first_at INTEGER NOT NULL,
+        last_at INTEGER NOT NULL,
+        sent_at INTEGER
+      );
       CREATE TABLE IF NOT EXISTS deliveries (
         id TEXT PRIMARY KEY,
         received_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -471,9 +479,50 @@ export class Store {
   }
   private httpCachePruned = 0;
 
+  /**
+   * Counts one more occurrence of a problem to alert about. The occurrences since the last alert
+   * sent are counted from the first of them.
+   */
+  recordAlert(msg: string, details: string | null, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO alerts (msg, details, count, first_at, last_at) VALUES (@msg, @details, 1, @at, @at)
+         ON CONFLICT (msg) DO UPDATE SET details = excluded.details, count = count + 1, last_at = excluded.last_at,
+           first_at = CASE WHEN count = 0 THEN excluded.first_at ELSE first_at END`,
+      )
+      .run({ msg, details, at });
+  }
+
+  /** Problems with occurrences not alerted yet, oldest first. */
+  pendingAlerts(): AlertRow[] {
+    return this.db
+      .prepare(`SELECT msg, details, count, first_at AS firstAt, last_at AS lastAt, sent_at AS sentAt FROM alerts WHERE count > 0 ORDER BY first_at`)
+      .all() as AlertRow[];
+  }
+
+  /** An alert was sent: its occurrences are told; problems quiet for `forgetMs` are forgotten. */
+  alertSent(msg: string, count: number, at: number, forgetMs: number): void {
+    // Occurrences during the sending wait for the next alert, counted from the last of them.
+    this.db
+      .prepare(`UPDATE alerts SET count = count - @count, sent_at = @at, first_at = CASE WHEN count > @count THEN last_at ELSE first_at END WHERE msg = @msg`)
+      .run({ count, at, msg });
+    this.db.prepare(`DELETE FROM alerts WHERE count = 0 AND sent_at < ?`).run(at - forgetMs);
+  }
+
   close(): void {
     this.db.close();
   }
+}
+
+export interface AlertRow {
+  msg: string;
+  details: string | null;
+  /** Occurrences not alerted yet. */
+  count: number;
+  firstAt: number;
+  lastAt: number;
+  /** When the last alert about it was sent; null if never. */
+  sentAt: number | null;
 }
 
 const THREAD_SELECT = `SELECT repo, issue_number AS issueNumber, channel_id AS channelId, post_id AS postId, state,
