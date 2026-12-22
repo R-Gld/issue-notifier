@@ -24,6 +24,8 @@ export interface PrActivity {
   requestedReviewers: string[];
   /** Reviews by people other than the author, oldest first, bots excluded. */
   reviews: Array<{ user: string; state: ReviewState; at: string }>;
+  /** Reviews asked again of someone who had already reviewed, oldest first: who, by whom, when. */
+  rerequests: Array<{ reviewer: string; by: string; at: string }>;
   /** The author's last new commit, comment, reply or review request; null if none. Rebases do not count. */
   authorActiveAt: string | null;
   /** When the PR last left draft; null if it never was one. */
@@ -95,6 +97,8 @@ interface GhTimelineEvent {
   issue_type?: { name: string } | null;
   milestone?: { title: string } | null;
   state_reason?: string | null;
+  /** `review_requested` events: whose review is asked (a team request has none). */
+  requested_reviewer?: GhActor | null;
   /** `reviewed` events: the verdict and when it was submitted. */
   state?: string;
   submitted_at?: string;
@@ -328,6 +332,7 @@ export class GitHub implements GitHubApi {
     let merged: { by: string; at: string } | null = null;
     let closed: { by: string; at: string } | null = null;
     let autoMerge: { by: string; at: string } | null = null;
+    const requests: PrActivity["rerequests"] = [];
     const authorActive = (at: string | undefined) => {
       if (at && (!authorActiveAt || at > authorActiveAt)) authorActiveAt = at;
     };
@@ -345,8 +350,12 @@ export class GitHub implements GitHubApi {
           if (e.created_at && (!readyAt || e.created_at > readyAt)) readyAt = e.created_at;
           authorActive(e.created_at);
           break;
-        case "commented":
         case "review_requested":
+          if (who && e.created_at && e.requested_reviewer)
+            requests.push({ reviewer: e.requested_reviewer.login, by: who.login, at: e.created_at });
+          if (byAuthor) authorActive(e.created_at);
+          break;
+        case "commented":
           if (byAuthor) authorActive(e.created_at);
           break;
         // One event per merge method.
@@ -385,6 +394,10 @@ export class GitHub implements GitHubApi {
       author: pr.user.login,
       requestedReviewers: (pr.requested_reviewers ?? []).filter((u) => !isBot(u)).map((u) => u.login),
       reviews: reviews.sort((a, b) => a.at.localeCompare(b.at)),
+      // GitHub asks the first reviewers too: only those who had reviewed already are asked again.
+      rerequests: requests
+        .filter((q) => reviews.some((r) => r.user.toLowerCase() === q.reviewer.toLowerCase() && r.at < q.at))
+        .sort((a, b) => a.at.localeCompare(b.at)),
       authorActiveAt,
       readyAt,
       autoMerge,
