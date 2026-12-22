@@ -693,6 +693,18 @@ describe("security regressions", () => {
     await pullRequest("opened", { body });
     expect(chat.roots()).toHaveLength(MAX_PR_REFS);
   });
+
+  it("follows the issues a PR closes first, past the limit, and says which numbers it ignored", async () => {
+    const warn = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    for (let n = 1; n <= 20; n++) github.addIssue(toSnapshot({ ...issue1201, number: n, html_url: `https://github.com/${REPO}/issues/${n}` }));
+    // A release PR citing the PRs it ships, then the issues it closes.
+    const body = `${Array.from({ length: 15 }, (_, i) => `#${i + 1}`).join(" ")}\n\nFixes #19, closes #20`;
+    await pullRequest("opened", { body });
+    const linked = store.issuesLinkedTo({ repo: REPO, number: 1210 }).map((r) => r.number).sort((a, b) => a - b);
+    expect(linked).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 19, 20]);
+    const line = warn.mock.calls.map(([l]) => JSON.parse(String(l))).find((l) => l.msg.startsWith("too many issue or PR numbers"));
+    expect(line).toMatchObject({ numbers: 17, closing: 2, followed: MAX_PR_REFS, ignored: `${REPO}#9 ${REPO}#10 ${REPO}#11 ${REPO}#12 ${REPO}#13 ${REPO}#14 ${REPO}#15` });
+  });
 });
 
 describe("languages", () => {
