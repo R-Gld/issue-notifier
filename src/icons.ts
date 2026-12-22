@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { HttpError } from "./http.ts";
 import type { Chat } from "./kchat.ts";
 import { log } from "./log.ts";
 
@@ -106,8 +107,10 @@ export const readImage = (name: string): Uint8Array<ArrayBuffer> => readFileSync
 
 /**
  * The icons to use. With the GitHub set, octicons missing from the chat server are created first.
- * If any is still missing (no permission, emoji quota reached…), every icon stays a standard emoji:
- * an unknown custom emoji would show as raw `:name:` text, and a mix of both sets reads badly.
+ * If the server refuses any (no permission, emoji quota reached…), every icon stays a standard
+ * emoji: an unknown custom emoji would show as raw `:name:` text, and a mix of both sets reads badly.
+ * Throws when the server cannot be reached or fails: the emojis may well be there, and nothing else
+ * would work anyway.
  */
 export async function resolveIcons(
   set: IconSetName,
@@ -126,20 +129,29 @@ export async function resolveIcons(
   return Object.fromEntries(Object.entries(GITHUB_EMOJIS).map(([key, name]) => [key, `:${name}:`])) as unknown as Icons;
 }
 
-/** Whether the custom emoji exists, creating it from its shipped image if it does not. Never throws. */
+/** Whether an error says the server could not be reached or failed, rather than refused. */
+function unreachable(err: unknown): boolean {
+  return !(err instanceof HttpError) || err.status >= 500 || err.status === 429;
+}
+
+/**
+ * Whether the custom emoji exists, creating it from its shipped image if it does not. False when
+ * the server refuses to create it; throws when it cannot be reached or fails.
+ */
 export async function ensureEmoji(
   chat: Pick<Chat, "emojiExists" | "createEmoji">,
   name: string,
   image: (name: string) => Uint8Array<ArrayBuffer>,
 ): Promise<boolean> {
+  if (await chat.emojiExists(name)) return true;
   try {
-    if (await chat.emojiExists(name)) return true;
     await chat.createEmoji(name, image(name));
     log.info("custom emoji created", { emoji: name });
     return true;
   } catch (err) {
+    if (unreachable(err)) throw err;
     // Someone else may have created it meanwhile.
-    if (await chat.emojiExists(name).catch(() => false)) return true;
+    if (await chat.emojiExists(name)) return true;
     log.warn("cannot create custom emoji: the bot needs the permission to create emojis, within the emoji quota", {
       emoji: name,
       err,

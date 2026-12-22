@@ -150,7 +150,7 @@ events: { renamed: false }          # default reply events (see config.example.y
 
 ### GitHub icons
 
-With `icons: github`, statuses show GitHub's own octicons (issue opened, closed, not planned, merged PR…) instead of standard emojis. They are custom emojis named `gh-issue-opened`, `gh-git-merge`… (images in `assets/emojis/`). At startup the bot creates those missing from the chat server, which needs custom emojis enabled and the bot allowed to create them. If any of them can be neither found nor created (no permission, kChat emoji quota reached: 19 are needed), every status keeps its standard emoji, with a warning in the logs; the next startup tries again.
+With `icons: github`, statuses show GitHub's own octicons (issue opened, closed, not planned, merged PR…) instead of standard emojis. They are custom emojis named `gh-issue-opened`, `gh-git-merge`… (images in `assets/emojis/`). At startup the bot creates those missing from the chat server, which needs custom emojis enabled and the bot allowed to create them. If any of them can be neither found nor created (no permission, kChat emoji quota reached: 19 are needed), every status keeps its standard emoji, with a warning in the logs; the next startup tries again. When kChat cannot be reached or fails while they are checked (network down, outage), the bot exits instead, and Docker starts it again until kChat answers: it never runs with standard emojis because of an outage.
 
 ### Issue statuses
 
