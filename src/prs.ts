@@ -98,10 +98,18 @@ export function addBusinessDays(from: string, days: number, timezone: string): D
   return new Date(t);
 }
 
-/** Whole business days from `from` to `to`: 0 the same day, 1 a business day later… */
+/**
+ * Business days from `from` to `to`, by date in `timezone`: 0 the same day, 1 the next business
+ * day, whatever the time (waiting since Friday is 2 business days on Tuesday morning), 365 at most.
+ */
 export function businessDaysBetween(from: string, to: Date, timezone: string): number {
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+  // Midnight UTC of the local date: whole days apart, whatever the time zone and its DST.
+  const day = (t: number) => Date.parse(`${date.format(t)}T00:00:00Z`);
   let days = 0;
-  while (days < 365 && addBusinessDays(from, days + 1, timezone) <= to) days++;
+  for (let d = day(Date.parse(from)) + DAY_MS, end = day(to.getTime()); d <= end && days < 365; d += DAY_MS) {
+    if (![0, 6].includes(new Date(d).getUTCDay())) days++;
+  }
   return days;
 }
 
@@ -416,7 +424,11 @@ export class PrFollowUp {
     const from = post.remindedAt && post.remindedAt > t.since ? post.remindedAt : t.since;
     const { remindAfterDays } = this.config.pullRequests!;
     if (this.now() < addBusinessDays(from, remindAfterDays, this.config.reconcile.timezone)) return;
-    const message = messages(channel.locale, this.icons).prReminder(t.wait, this.mentions(t, post, pr).map((m) => `@${m}`).join(" "));
+    const message = messages(channel.locale, this.icons).prReminder(
+      t.wait,
+      this.mentions(t, post, pr).map((m) => `@${m}`).join(" "),
+      !!(pr.conflict || pr.ciFailed),
+    );
     await this.chat.createPost(post.channelId, message, post.postId);
     this.store.updatePrPost(post.postId, { remindedAt: this.now().toISOString() });
     this.store.addPrReminder(post.postId, post.channelId, this.now().toISOString());
@@ -506,7 +518,10 @@ export class PrFollowUp {
       // On the reviewers' turn, who is to review: in a direct message, mentions notify no one.
       const reviewers = now?.on === "reviewers" ? this.mentions(now, post, pr) : [];
       const asked = reviewers.length ? ` · 👥 ${reviewers.map((r) => `@${r}`).join(" ")}` : "";
-      const state = t.state[now?.wait ?? "draft"];
+      // Approved, but not mergeable as is: not ready.
+      const blocked = pr.conflict || pr.ciFailed;
+      const state = now?.wait === "merge" && blocked ? t.blocked : t.state[now?.wait ?? "draft"];
+      const problems = [pr.conflict && ` · ${this.icons.prConflict} ${t.conflict}`, pr.ciFailed && ` · ${this.icons.ciFailed} ${t.ciFailed}`].filter(Boolean).join("");
       entries.push({
         turn: now,
         author: this.config.team.get(pr.author.toLowerCase())?.toLowerCase() ?? post.poster,
@@ -514,7 +529,7 @@ export class PrFollowUp {
         // The PR on its line, where it stands and its thread under it.
         line: (extra) => ({
           since,
-          text: `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting}${asked}${extra} · ${threadIcon} [${t.thread}](${thread})`,
+          text: `- ${prIcon} ${prLink(pr)} ${plain(pr.title)}\n  - ${state}${waiting}${problems}${asked}${extra} · ${threadIcon} [${t.thread}](${thread})`,
         }),
       });
     });

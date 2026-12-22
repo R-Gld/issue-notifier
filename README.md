@@ -190,7 +190,9 @@ pullRequests:
 A slash command, for instance `/pr-status`, sends whoever types it a direct message listing the followed PRs (announced in the `pullRequests` channels, still open):
 
 - **To review**: those waiting on them as a reviewer (asked in the announcement, or requested on GitHub and listed in `team`), with how long they have waited;
-- **Yours**: their own (by `team`, or as the announcer), with where each stands: waiting for a review, comments to address, approved and ready to merge, draft.
+- **Yours**: their own (by `team`, or as the announcer), with where each stands: waiting for a review, comments to address, approved and ready to merge (or to fix before merging, when it conflicts or its CI failed), draft.
+
+A conflict with the base branch and a failed CI show on the PR's line (`⚠️ en conflit`, `❌ CI en échec`). Waits are counted in business days by date: waiting since Friday is 2 business days on Tuesday, whatever the time; since today on the day it started. The 🆙 keeps counting whole days from the time it started, never pinging early.
 
 It takes one optional argument:
 

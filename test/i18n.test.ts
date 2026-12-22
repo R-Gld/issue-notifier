@@ -18,9 +18,9 @@ function renderAll(m: Messages): string[] {
     out.push((v as (...a: unknown[]) => string)(...args));
   }
   out.push(m.transferred(null, "B"));
-  for (const wait of ["review", "rereview", "changes", "merge"] as const) out.push(m.prReminder(wait, "@b"), m.prReminder(wait, ""));
+  for (const wait of ["review", "rereview", "changes", "merge"] as const) out.push(m.prReminder(wait, "@b", false), m.prReminder(wait, "", true));
   const s = m.prStatus;
-  out.push(s.title, s.toReview(2), s.mine(1), s.nothingToReview, s.noneOfYours, s.allClear, s.sent, s.failed, ...Object.values(s.state));
+  out.push(s.title, s.toReview(2), s.mine(1), s.nothingToReview, s.noneOfYours, s.allClear, s.sent, s.failed, ...Object.values(s.state), s.blocked, s.conflict, s.ciFailed);
   for (const d of [0, 1, 3]) out.push(s.waiting(d));
   out.push(s.thread, s.other.title("jane"), s.other.mine(1), s.other.nothingToReview, s.other.noneOfYours, s.other.allClear("jane"));
   out.push(s.team.title, s.team.reviewers(1), s.team.authors(2), s.team.drafts(3), s.team.none, s.team.allClear, s.unknownUser("x"), s.usage("/pr"));
