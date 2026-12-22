@@ -316,15 +316,20 @@ export class Notifier {
     if (isBot(p.sender)) return;
     const pr = p.pull_request;
     const known = this.config.repos.map((r) => r.repo);
-    let refs = extractIssueRefs(`${pr.title}\n${pr.body ?? ""}`, repo.repo, known);
-    if (refs.length > MAX_PR_REFS) {
-      log.warn("too many issue references in PR, only the first ones are followed", {
+    const found = extractIssueRefs(`${pr.title}\n${pr.body ?? ""}`, repo.repo, known);
+    // Over the limit (a release PR citing the PRs it ships), the issues it closes come first.
+    const ordered = [...found.filter((r) => r.closing), ...found.filter((r) => !r.closing)];
+    let refs: IssueRef[] = ordered.slice(0, MAX_PR_REFS).map(({ repo, number }) => ({ repo, number }));
+    if (ordered.length > MAX_PR_REFS) {
+      const ignored = ordered.slice(MAX_PR_REFS);
+      log.warn("too many issue or PR numbers in PR: the issues it closes are followed first, the other numbers beyond the limit are ignored", {
         repo: repo.repo,
         pr: pr.number,
-        refs: refs.length,
+        numbers: ordered.length,
+        closing: ordered.filter((r) => r.closing).length,
         followed: MAX_PR_REFS,
+        ignored: ignored.map((r) => `${r.repo}#${r.number}`).join(" "),
       });
-      refs = refs.slice(0, MAX_PR_REFS);
     }
 
     if (p.action === "closed") {
