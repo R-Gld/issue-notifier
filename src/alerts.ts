@@ -12,6 +12,10 @@ export const ALERT_COOLDOWN_MS = 3_600_000;
 export const ALERT_RETRY_MS = 5 * 60_000;
 /** Longest details shown under an alert. */
 const DETAILS_MAX = 800;
+/** Where a version's release notes are. */
+const RELEASES = "https://github.com/R-Gld/issue-notifier/releases/tag";
+/** The version last told about, in the database. */
+const TOLD_VERSION = "toldVersion";
 
 /**
  * Sends the problems the bot logs to the people to notify, in direct messages. Kept in the
@@ -29,10 +33,24 @@ export class Alerter {
     private readonly config: Pick<Config, "alerts" | "locale" | "reconcile">,
     private readonly store: Store,
     private readonly chat: Pick<Chat, "userId" | "directChannel" | "createPost">,
-    opts: { now?: () => Date } = {},
+    opts: { now?: () => Date; version?: string } = {},
   ) {
     this.now = opts.now ?? (() => new Date());
+    // Only released versions are told about: not a local run nor a branch build.
+    this.version = /^\d+\.\d+\.\d+/.test(opts.version ?? "") ? opts.version! : null;
   }
+
+  /** The running version, when a released one. */
+  private readonly version: string | null;
+
+  /** The bot started: from now on, a version not told about yet is, once kChat answers. */
+  started(): void {
+    if (!this.config.alerts) return;
+    this.running = true;
+    void this.flush();
+  }
+
+  private running = false;
 
   /** Listens to the log and retries now and then; returns how to stop. Off without people to notify. */
   start(): () => void {
@@ -73,7 +91,9 @@ export class Alerter {
   private async sendDue(): Promise<void> {
     const now = this.now().getTime();
     const due = this.store.pendingAlerts().filter((a) => a.sentAt === null || now - a.sentAt >= ALERT_COOLDOWN_MS);
-    if (!due.length) return;
+    const told = this.store.meta(TOLD_VERSION);
+    const deployed = this.running && this.version && this.version !== told ? this.version : null;
+    if (!due.length && !deployed) return;
     try {
       const channels: string[] = [];
       for (const username of this.config.alerts!.notify) {
@@ -82,6 +102,12 @@ export class Alerter {
         else log.warn("alert recipient not found on kChat: check alerts.notify in config.yml", { username });
       }
       if (!channels.length) return;
+      if (deployed) {
+        const t = messages(this.config.locale, EMOJI_ICONS);
+        const notes = `[${t.releaseNotes}](${RELEASES}/v${deployed})`;
+        for (const channel of channels) await this.chat.createPost(channel, `🚀 **issue-notifier**${t.colon}${t.deployed(told, deployed)} · ${notes}`);
+        this.store.setMeta(TOLD_VERSION, deployed);
+      }
       for (const a of due) {
         for (const channel of channels) await this.chat.createPost(channel, this.text(a));
         this.store.alertSent(a.msg, a.count, now, ALERT_COOLDOWN_MS);

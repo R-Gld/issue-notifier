@@ -28,6 +28,9 @@ export interface Messages {
   dateLocale: string;
   /** Separator between a field name and its value. */
   colon: string;
+  /** A new version running, after `from` (null: the first one told about). */
+  deployed: (from: string | null, to: string) => string;
+  releaseNotes: string;
   /** When a problem alerted about happened, once. */
   alertOnce: (at: string) => string;
   /** When a problem alerted about happened, several times. */
@@ -180,6 +183,8 @@ const en = (i: Icons): Messages => ({
   },
   dateLocale: "en-GB",
   alertOnce: (at) => `At ${at}`,
+  deployed: (from, to) => (from ? `updated from ${from} to **${to}**` : `**${to}** deployed`),
+  releaseNotes: "release notes",
   alertRepeated: (count, from, to) => `${count} times, from ${from} to ${to}`,
   colon: ": ",
   field: {
@@ -314,6 +319,8 @@ const fr = (i: Icons): Messages => ({
   },
   dateLocale: "fr-CH",
   alertOnce: (at) => `Le ${at}`,
+  deployed: (from, to) => (from ? `mis à jour de ${from} vers **${to}**` : `**${to}** déployé`),
+  releaseNotes: "notes de version",
   alertRepeated: (count, from, to) => `${count} fois, du ${from} au ${to}`,
   colon: " : ",
   field: {

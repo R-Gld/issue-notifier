@@ -68,6 +68,7 @@ reconcile:
 # People told in a direct message about the problems the bot logs (off when absent): kChat
 # unreachable, a channel it cannot read, a failed reconcile, a crash… Once an hour at most per
 # problem, with how many times it happened since. level: error (default) or warn (warnings too).
+# They are also told when a new version is deployed.
 # alerts:
 #   notify: [jane.doe]
 #   level: error
