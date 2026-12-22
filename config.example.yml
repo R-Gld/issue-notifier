@@ -65,6 +65,13 @@ reconcile:
   cron: "0 6 * * *"
   timezone: Europe/Zurich
 
+# People told in a direct message about the problems the bot logs (off when absent): kChat
+# unreachable, a channel it cannot read, a failed reconcile, a crash… Once an hour at most per
+# problem, with how many times it happened since. level: error (default) or warn (warnings too).
+# alerts:
+#   notify: [jane.doe]
+#   level: error
+
 # Follow-up of pull requests announced by hand in chat channels (off when absent): reactions show
 # where reviews stand, and 🆙 pings whoever a PR waits on. The bot must be a member of the channels.
 # pullRequests:

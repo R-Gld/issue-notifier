@@ -51,6 +51,8 @@ export interface Chat {
   directChannel(userId: string): Promise<string>;
   /** Whether a user of that username exists. */
   userExists(username: string): Promise<boolean>;
+  /** Id of the user of that username, or null if there is none. */
+  userId(username: string): Promise<string | null>;
 }
 
 interface MmPost {
@@ -215,11 +217,14 @@ export class KChat implements Chat {
   }
 
   async userExists(username: string): Promise<boolean> {
+    return (await this.userId(username)) !== null;
+  }
+
+  async userId(username: string): Promise<string | null> {
     try {
-      await this.request("GET", `/users/username/${encodeURIComponent(username)}`);
-      return true;
+      return (await this.request<{ id: string }>("GET", `/users/username/${encodeURIComponent(username)}`)).id;
     } catch (err) {
-      if (err instanceof HttpError && err.status === 404) return false;
+      if (err instanceof HttpError && err.status === 404) return null;
       throw err;
     }
   }

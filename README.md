@@ -249,6 +249,22 @@ To set it up:
 
 The PR need not belong to a configured repository, as long as `GITHUB_TOKEN` can read it. Each sync costs two GitHub requests per followed PR, free when the PR did not change (see `GITHUB_TOKEN`).
 
+### Alerts
+
+To be told when something goes wrong, list kChat usernames under `alerts`:
+
+```yaml
+alerts:
+  notify: [jane.doe]
+  level: error # or warn: warnings too
+```
+
+Each error the bot logs (kChat or GitHub unreachable, a channel it cannot read, a failed reconcile or PR sync, GitHub icons falling back to standard emojis, a crash…) is sent to them in a direct message, with its details: `🚨 **issue-notifier**: cannot resolve kChat channel`, when it happened, and the logged fields. With `level: warn`, warnings are sent too (retries, renamed repositories…): noisier.
+
+- At most one message per problem an hour: the next one says how many times it happened since (`3 times, from 22/12 04:37 to 22/12 04:57`).
+- Kept in the database until sent. An alert raised while kChat is down, or right before the bot exits (a startup that cannot reach kChat, a crash), is sent once kChat answers again, by the same run (it tries every 5 minutes) or the next one.
+- The bot cannot tell about being down altogether (server off, container stopped): watch `/health` with an uptime monitor for that.
+
 ### Running without webhooks
 
 Webhooks are optional. Leave `GITHUB_WEBHOOK_SECRET` empty: `/webhook` is then disabled and the reconcile alone reports activity, with a delay of up to its period. Run it more often, for instance hourly:

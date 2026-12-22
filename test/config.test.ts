@@ -23,6 +23,15 @@ describe("config", () => {
     expect(findRepo(config, "acme/unknown")).toBeUndefined();
   });
 
+  it("alerts people only when configured, about errors by default", () => {
+    expect(testConfig().alerts).toBeNull();
+    expect(testConfig().locale).toBe("fr");
+    expect(testConfig({ alerts: { notify: ["@romain.galland", "jane"] } }).alerts).toEqual({ notify: ["romain.galland", "jane"], level: "error" });
+    expect(testConfig({ alerts: { notify: ["jane"], level: "warn" } }).alerts).toMatchObject({ level: "warn" });
+    expect(() => testConfig({ alerts: { notify: [] } })).toThrow();
+    expect(() => testConfig({ alerts: { notify: ["jane"], level: "info" } })).toThrow();
+  });
+
   it("follows pull request channels only when configured, with defaults", () => {
     expect(testConfig().pullRequests).toBeNull();
     const config = testConfig({
