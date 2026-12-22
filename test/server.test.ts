@@ -211,7 +211,7 @@ describe("PR status slash command", () => {
     const res = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", command: "/prs", text: "what now" });
     expect(await res.json()).toEqual({
       response_type: "ephemeral",
-      text: "Utilisation : `/prs` pour tes PR, `/prs @quelqu'un` pour les siennes, `/prs équipe` pour celles de toute l'équipe, `/prs stats` pour tes stats.",
+      text: "Utilisation : `/prs` pour tes PR, `/prs @quelqu'un` pour les siennes, `/prs équipe` pour celles de toute l'équipe, `/prs stats` pour tes stats, `/prs recap on` ou `off` pour ton récap du matin.",
     });
     const team = await ask({ token: TOKEN, user_id: "u-jane", user_name: "jane.doe", text: "équipe" });
     expect(((await team.json()) as { text: string }).text).toBe("📬 L'état de tes PR t'attend en message privé.");

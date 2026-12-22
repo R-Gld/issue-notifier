@@ -1101,7 +1101,7 @@ describe("PrFollowUp, edge cases", () => {
       );
       expect(prs.statusCommand("u-jane", "jane.doe", "", "/pr")).toBe("📬 Your pull request status is in your direct messages.");
       expect(new PrFollowUp(testConfig(), store, chat, github).statusCommand("u-jane", "jane.doe", "?", "/pr")).toBe(
-        "Usage: `/pr` for your pull requests, `/pr @someone` for theirs, `/pr team` for the whole team's, `/pr stats` for your stats.",
+        "Usage: `/pr` for your pull requests, `/pr @someone` for theirs, `/pr team` for the whole team's, `/pr stats` for your stats, `/pr recap on` or `off` for your morning recap.",
       );
       expect(await plainStatus(new PrFollowUp(testConfig(), store, chat, github), "x")).toContain("Nothing to review");
     });
@@ -1226,8 +1226,124 @@ describe("PrFollowUp, edge cases", () => {
       for (const text of ["@rob.dev", " rob.dev "]) expect((await dm(text)).message).toMatch(/^#### 🔍 Les pull requests de @rob\.dev\n\n\*\*À reviewer\*\* \(0\)[^]*\*\*Les siennes\*\* \(1\)/);
       for (const text of ["équipe", "Team", "equipe", "all", "tous", "TOUS"]) expect((await dm(text)).message).toMatch(/^#### 🔍 Les pull requests de l'équipe/);
       expect(await dm("@nobody")).toEqual({ answer: "📬 L'état de tes PR t'attend en message privé.", message: "⚠️ Personne ne s'appelle @nobody sur kChat." });
-      const usage = "Utilisation : `/desktop-pr-status` pour tes PR, `/desktop-pr-status @quelqu'un` pour les siennes, `/desktop-pr-status équipe` pour celles de toute l'équipe, `/desktop-pr-status stats` pour tes stats.";
-      for (const text of ["aide", "help", "@team", "two words", "@", "<script>", "@jane.doe @rob.dev"]) expect(await dm(text)).toEqual({ answer: usage, message: null });
+      const usage = "Utilisation : `/desktop-pr-status` pour tes PR, `/desktop-pr-status @quelqu'un` pour les siennes, `/desktop-pr-status équipe` pour celles de toute l'équipe, `/desktop-pr-status stats` pour tes stats, `/desktop-pr-status recap on` ou `off` pour ton récap du matin.";
+      for (const text of ["aide", "help", "@team", "two words", "@", "<script>", "@jane.doe @rob.dev", "recap maybe", "récap on off"]) expect(await dm(text)).toEqual({ answer: usage, message: null });
+    });
+
+    describe("morning recap", () => {
+      const FOOTER = "_☀️ Récap du matin · `/prs recap off` pour l'arrêter_";
+      const dms = () => chat.posts.filter((p) => p.channelId.startsWith("dm/")).map((p) => ({ to: p.channelId.slice(3), message: p.message }));
+      let out: ReturnType<typeof vi.spyOn>;
+      /** What the recaps logged, user by user (sorted: info and errors go to two streams). */
+      const logged = () =>
+        [...vi.mocked(process.stderr.write).mock.calls, ...out.mock.calls]
+          .map(([l]) => JSON.parse(String(l)) as { msg: string; user?: string })
+          .filter((l) => l.msg.startsWith("morning recap") && !l.msg.startsWith("morning recap turned"));
+      const recapLog = () => logged().map((l) => `${l.msg} ${l.user}`).sort();
+      const subscribe = (...ids: string[]) => {
+        for (const id of ids) prs.statusCommand(id, chat.users.get(id)!, "recap on", "/prs");
+      };
+
+      beforeEach(() => {
+        out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+        prs = setup({}, { team: { "rob-dev": "rob.dev", "alice-dev": "alice.dev", "jane-gh": "jane.doe" } });
+        for (const [id, name] of [["u-jane", "jane.doe"], ["u-rob", "rob.dev"], ["u-alice", "alice.dev"]]) chat.users.set(id!, name!);
+      });
+
+      it("is turned on and off with the status command, which tells whether it is on", () => {
+        expect(prs.statusCommand("u-jane", "jane.doe", "recap", "/prs")).toBe(
+          "🌙 Ton récap du matin est désactivé. `/prs recap on` pour recevoir tes PR en message privé chaque matin de jour ouvré.",
+        );
+        expect(prs.statusCommand("u-jane", "jane.doe", " Récap  ON ", "/pr")).toBe(
+          "☀️ Tu recevras tes PR en message privé chaque matin de jour ouvré, quand l'une t'attend, sauf pendant tes absences (congés dans ton statut kChat). `/pr recap off` pour l'arrêter.",
+        );
+        // Again, from another command: the one to tell in the recap.
+        expect(prs.statusCommand("u-jane", "jane.doe", "recap oui", "/prs")).toContain("☀️ Tu recevras");
+        expect(store.recapSubscribers()).toEqual([{ userId: "u-jane", username: "jane.doe", command: "/prs", sentOn: null }]);
+        expect(prs.statusCommand("u-jane", "jane.doe", "recap", "/prs")).toBe("☀️ Ton récap du matin est activé. `/prs recap off` pour l'arrêter.");
+        for (const off of ["recap off", "recap non"]) expect(prs.statusCommand("u-jane", "jane.doe", off, "/prs")).toBe("🌙 Plus de récap du matin. `/prs recap on` pour le recevoir à nouveau.");
+        expect(store.recapSubscribers()).toEqual([]);
+        expect(chat.posts).toEqual([]);
+      });
+
+      it("sends each subscriber their status once a day, when a PR waits on them, except while away", async () => {
+        announce(1, "u-rob", MONDAY, "@jane.doe");
+        setAs(1, { author: "rob-dev" });
+        await prs.sweep({ remind: false });
+        chat.absent.add("u-alice");
+        subscribe("u-jane", "u-rob", "u-alice");
+        await prs.morningRecap();
+        // Jane is to review; Rob's PR waits on Jane, not on him; Alice is on holidays.
+        expect(dms()).toEqual([{ to: "u-jane", message: expect.stringMatching(/^#### 🔍 Tes pull requests\n\n\*\*À reviewer\*\* \(1\)[^]*\n\n_☀️ Récap du matin/) }]);
+        expect(dms()[0]!.message.endsWith(`\n\n${FOOTER}`)).toBe(true);
+        expect(recapLog()).toEqual([
+          "morning recap sent jane.doe",
+          "morning recap skipped, nothing waits on the user rob.dev",
+          "morning recap skipped, user absent alice.dev",
+        ]);
+        // Once a day, whatever the time it runs again.
+        now = new Date(now.getTime() + 8 * 3_600_000);
+        await prs.morningRecap();
+        expect(dms()).toHaveLength(1);
+        expect(store.recapSubscribers().map((s) => s.sentOn)).toEqual(["2026-12-17", "2026-12-17", "2026-12-17"]);
+
+        // The next day, Jane asked for changes: Rob's turn. Alice is back, with a PR she has not announced.
+        now = new Date(MONDAY + 4 * DAY);
+        setAs(1, { author: "rob-dev", reviews: [review("jane-gh", "changes_requested", at(MONDAY + 3 * DAY))] });
+        chat.absent.delete("u-alice");
+        github.openPrs.set("acme/widgets", [{ number: 9, title: "PR 9", url: `${PR(9)}`, draft: false, author: "alice-dev", createdAt: at(MONDAY + DAY) }]);
+        await prs.morningRecap();
+        expect(dms().slice(1).map((d) => d.to)).toEqual(["u-alice", "u-rob"]);
+        expect(dms()[1]!.message).toContain("**Pas encore annoncées** (1)");
+        expect(dms()[2]!.message).toContain("**Les tiennes** (1)");
+      });
+
+      it("unsubscribes those gone from kChat, and goes on past failures, to try again on the next run", async () => {
+        announce(1, "u-rob", MONDAY, "@jane.doe @alice.dev");
+        setAs(1, { author: "rob-dev" });
+        await prs.sweep({ remind: false });
+        chat.users.set("u-gone", "gone.user");
+        subscribe("u-jane", "u-alice", "u-gone");
+        chat.users.delete("u-gone");
+        const presence = vi.spyOn(chat, "presence");
+        presence.mockRejectedValueOnce(new Error("kChat down")); // alice, first by name
+        const dm = vi.spyOn(chat, "directChannel").mockRejectedValueOnce(new Error("kChat down")); // jane
+        await prs.morningRecap();
+        expect(dms()).toEqual([]);
+        expect(store.recapSubscribers().map((s) => [s.userId, s.sentOn])).toEqual([
+          ["u-alice", null],
+          ["u-jane", null],
+        ]);
+        expect(recapLog()).toEqual([
+          "morning recap failed alice.dev",
+          "morning recap failed jane.doe",
+          "morning recap subscriber gone from kChat, unsubscribed gone.user",
+        ]);
+        // GitHub or kChat failing on the PRs themselves: nobody is marked either.
+        const channel = vi.spyOn(chat, "resolveChannel").mockRejectedValue(new Error("kChat down"));
+        await prs.morningRecap();
+        expect(dms()).toEqual([]);
+        expect(logged().filter((l) => !("user" in l))).toEqual([expect.objectContaining({ msg: "morning recap failed", err: expect.anything() })]);
+        channel.mockRestore();
+        dm.mockRestore();
+        presence.mockRestore();
+        await prs.morningRecap();
+        expect(dms().map((d) => d.to)).toEqual(["u-alice", "u-jane"]);
+      });
+
+      it("asks kChat and GitHub nothing without subscribers, nor when all were handled today", async () => {
+        const presence = vi.spyOn(chat, "presence");
+        const channel = vi.spyOn(chat, "resolveChannel");
+        await prs.morningRecap();
+        expect([presence.mock.calls.length, channel.mock.calls.length]).toEqual([0, 0]);
+        subscribe("u-rob");
+        await prs.morningRecap();
+        expect(presence).toHaveBeenCalledTimes(1);
+        const asked = channel.mock.calls.length;
+        expect(asked).toBeGreaterThan(0);
+        await prs.morningRecap();
+        expect([presence.mock.calls.length, channel.mock.calls.length]).toEqual([1, asked]);
+      });
     });
 
     it("asks GitHub about several PRs at once", async () => {

@@ -123,6 +123,8 @@ const fileSchema = z.object({
       statusIcons: z.object({ pr: z.string().min(1).optional(), thread: z.string().min(1).optional() }).default({}),
       /** Statistics of the past month, posted in each channel on its first business day at 9:00. */
       monthlyReport: z.boolean().default(true),
+      /** When those who asked for it get their status by direct message (`/command recap on`). */
+      recapCron: z.string().default("0 9 * * 1-5"),
     })
     .optional(),
 });
@@ -173,6 +175,7 @@ export interface PrConfig {
   /** Unset: the PR icon of the icon set, and 💬. */
   statusIcons: { pr?: string; thread?: string };
   monthlyReport: boolean;
+  recapCron: string;
 }
 
 export interface Config {

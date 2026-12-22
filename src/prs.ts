@@ -7,7 +7,7 @@ import { HttpError, RateLimitError } from "./http.ts";
 import { log } from "./log.ts";
 import { isFirstBusinessDay, monthOf, personStats, renderPersonStats, renderTeamStats, teamStats, zonedDate, zonedMidnight, type PrFacts } from "./prstats.ts";
 import { plain } from "./render.ts";
-import type { PrPostRow, Store } from "./store.ts";
+import type { PrPostRow, RecapRow, Store } from "./store.ts";
 
 const PR_LINK = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i;
 const PR_LINKS = new RegExp(PR_LINK.source, "gi");
@@ -135,6 +135,10 @@ const STATUS_CONCURRENCY = 8;
 /** Arguments of the status command asking for the whole team, and for its usage. */
 const TEAM_WORDS = new Set(["team", "équipe", "equipe", "all", "tous"]);
 const HELP_WORDS = new Set(["help", "aide"]);
+/** The status command's argument about the morning recap, then turning it on or off. */
+const RECAP_WORDS = new Set(["recap", "récap"]);
+const ON_WORDS = new Set(["on", "oui", "yes"]);
+const OFF_WORDS = new Set(["off", "non", "no"]);
 
 interface StatusLine {
   since: string;
@@ -151,6 +155,9 @@ interface StatusEntry {
   /** The PR's lines, with something added to its state. */
   line: (extra: string) => StatusLine;
 }
+
+/** The open announced PRs, then the unannounced ones: what every status is drawn from. */
+type StatusData = [StatusEntry[], Array<{ author: string | null; login: string; line: (extra: string) => StatusLine }>];
 
 /** A status section: its header, then its PRs, the longest waiting first, or `empty`. */
 function section(header: string, lines: StatusLine[], empty: string): string {
@@ -441,25 +448,96 @@ export class PrFollowUp {
    * ("you") or to someone else ("them").
    */
   async status(username: string, person: "you" | "them" = "you"): Promise<string> {
+    return this.personalStatus(username, person, await this.statusData()).text;
+  }
+
+  private statusData(): Promise<StatusData> {
+    return Promise.all([this.statusEntries(), this.unannounced()]);
+  }
+
+  /** A user's status, and how many of its PRs wait on them: to review, to address or merge, to announce. */
+  private personalStatus(username: string, person: "you" | "them", [entries, unannounced]: StatusData): { text: string; todo: number } {
     const who = username.toLowerCase();
     const texts = this.statusTexts();
     const t = person === "you" ? texts : { ...texts, ...texts.other };
     const title = person === "you" ? texts.title : texts.other.title(who);
     const toReview: StatusLine[] = [];
     const mine: StatusLine[] = [];
-    const [entries, unannounced] = await Promise.all([this.statusEntries(), this.unannounced()]);
+    let todo = 0;
     for (const e of entries) {
-      if (e.author === who) mine.push(e.line(""));
-      else if (e.reviewers.includes(who)) toReview.push(e.line(""));
+      if (e.author === who) {
+        mine.push(e.line(""));
+        if (e.turn?.on === "author") todo++;
+      } else if (e.reviewers.includes(who)) toReview.push(e.line(""));
     }
     const hidden = unannounced.filter((u) => u.author === who).map((u) => u.line(""));
-    if (!toReview.length && !mine.length && !hidden.length) return `${title}\n${person === "you" ? texts.allClear : texts.other.allClear(who)}`;
-    return [
+    todo += toReview.length + hidden.length;
+    if (!toReview.length && !mine.length && !hidden.length) return { text: `${title}\n${person === "you" ? texts.allClear : texts.other.allClear(who)}`, todo };
+    const text = [
       title,
       section(t.toReview(toReview.length), toReview, t.nothingToReview),
       section(t.mine(mine.length), mine, t.noneOfYours),
       ...(hidden.length ? [section(texts.unannounced.title(hidden.length), hidden, "")] : []),
     ].join("\n\n");
+    return { text, todo };
+  }
+
+  /**
+   * Sends each subscriber their status by direct message, once a day, when a PR waits on them.
+   * Nothing to those on a scheduled absence (holidays) or out of office: they will find their
+   * status when back. Subscribers no longer on kChat are unsubscribed.
+   */
+  async morningRecap(): Promise<void> {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: this.config.reconcile.timezone }).format(this.now());
+    const due: Array<{ sub: RecapRow; username: string }> = [];
+    for (const sub of this.store.recapSubscribers().filter((s) => s.sentOn !== today)) {
+      try {
+        const presence = await this.chat.presence(sub.userId);
+        if (!presence) {
+          this.store.unsubscribeRecap(sub.userId);
+          log.info("morning recap subscriber gone from kChat, unsubscribed", { user: sub.username });
+        } else if (presence.absent) {
+          this.store.recapSent(sub.userId, today, presence.username);
+          log.info("morning recap skipped, user absent", { user: presence.username });
+        } else due.push({ sub, username: presence.username });
+      } catch (err) {
+        log.error("morning recap failed", { user: sub.username, err });
+      }
+    }
+    if (!due.length) return;
+    let data: StatusData;
+    try {
+      data = await this.statusData();
+    } catch (err) {
+      return log.error("morning recap failed", { err });
+    }
+    const t = this.statusTexts().recap;
+    for (const { sub, username } of due) {
+      try {
+        const { text, todo } = this.personalStatus(username, "you", data);
+        if (todo) await this.chat.createPost(await this.chat.directChannel(sub.userId), `${text}\n\n${t.footer(sub.command)}`);
+        this.store.recapSent(sub.userId, today, username);
+        log.info(todo ? "morning recap sent" : "morning recap skipped, nothing waits on the user", { user: username, todo });
+      } catch (err) {
+        log.error("morning recap failed", { user: username, err });
+      }
+    }
+  }
+
+  /** `/command recap [on|off]`: turns the morning recap on or off, or tells whether it is. */
+  private recapCommand(userId: string, username: string, arg: string, trigger: string): string {
+    const t = this.statusTexts().recap;
+    if (ON_WORDS.has(arg)) {
+      this.store.subscribeRecap(userId, username, trigger);
+      log.info("morning recap turned on", { user: username });
+      return t.on(trigger);
+    }
+    if (OFF_WORDS.has(arg)) {
+      if (this.store.unsubscribeRecap(userId)) log.info("morning recap turned off", { user: username });
+      return t.off(trigger);
+    }
+    if (!arg) return this.store.recapSubscribed(userId) ? t.isOn(trigger) : t.isOff(trigger);
+    return this.statusTexts().usage(trigger);
   }
 
   /** Every announced PR still open, by whom it waits on: reviewers, authors, then drafts. */
@@ -579,6 +657,8 @@ export class PrFollowUp {
   statusCommand(userId: string, username: string, text: string, trigger: string): string {
     const t = this.statusTexts();
     const arg = text.trim().toLowerCase();
+    const [first = "", ...rest] = arg.split(/\s+/);
+    if (RECAP_WORDS.has(first)) return this.recapCommand(userId, username, rest.join(" "), trigger);
     const target = /^@?([a-z0-9._-]+)$/.exec(arg)?.[1];
     if (!arg || target === username.toLowerCase()) void this.sendStatus(userId, username);
     else if (arg === "stats") void this.sendStatus(userId, username, () => this.personalStats(username));

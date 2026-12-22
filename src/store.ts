@@ -168,6 +168,12 @@ export class Store {
         last_at INTEGER NOT NULL,
         sent_at INTEGER
       );
+      CREATE TABLE IF NOT EXISTS recaps (
+        user_id TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        command TEXT NOT NULL,
+        sent_on TEXT
+      );
       CREATE TABLE IF NOT EXISTS deliveries (
         id TEXT PRIMARY KEY,
         received_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -509,6 +515,33 @@ export class Store {
   }
 
   /** A value the bot keeps for itself, or null. */
+  /** Subscribes a kChat user to the morning recap; `command` is the one they typed, to tell how to stop. */
+  subscribeRecap(userId: string, username: string, command: string): void {
+    this.db
+      .prepare(`INSERT INTO recaps (user_id, username, command) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET username = excluded.username, command = excluded.command`)
+      .run(userId, username, command);
+  }
+
+  /** Whether they were subscribed. */
+  unsubscribeRecap(userId: string): boolean {
+    return this.db.prepare(`DELETE FROM recaps WHERE user_id = ?`).run(userId).changes > 0;
+  }
+
+  recapSubscribed(userId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM recaps WHERE user_id = ?`).get(userId);
+  }
+
+  recapSubscribers(): RecapRow[] {
+    return (
+      this.db.prepare(`SELECT user_id, username, command, sent_on FROM recaps ORDER BY username`).all() as Array<{ user_id: string; username: string; command: string; sent_on: string | null }>
+    ).map((r) => ({ userId: r.user_id, username: r.username, command: r.command, sentOn: r.sent_on }));
+  }
+
+  /** The recap of `day` (a local date) was handled: sent, or nothing to send. */
+  recapSent(userId: string, day: string, username: string): void {
+    this.db.prepare(`UPDATE recaps SET sent_on = ?, username = ? WHERE user_id = ?`).run(day, username, userId);
+  }
+
   meta(key: string): string | null {
     return (this.db.prepare(`SELECT value FROM meta WHERE key = ?`).get(key) as { value: string } | undefined)?.value ?? null;
   }
@@ -520,6 +553,15 @@ export class Store {
   close(): void {
     this.db.close();
   }
+}
+
+export interface RecapRow {
+  userId: string;
+  /** As of the last recap or subscription. */
+  username: string;
+  command: string;
+  /** Local date of the last recap handled; null before the first. */
+  sentOn: string | null;
 }
 
 export interface AlertRow {

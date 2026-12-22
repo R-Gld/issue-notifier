@@ -21,6 +21,32 @@ export interface ChatPost {
 const SINCE_PAGE = 100;
 const SINCE_MAX_PAGES = 50;
 
+export interface Presence {
+  username: string;
+  /** On a scheduled absence (holidays…) or out of office. */
+  absent: boolean;
+}
+
+/**
+ * Whether a kChat custom status is a scheduled absence still running at `now`: kChat sets one when
+ * someone plans their holidays, until its end. Older Mattermost-style ones come as JSON.
+ */
+export function scheduledAbsence(custom: unknown, now: number): boolean {
+  let status = custom;
+  if (typeof status === "string") {
+    try {
+      status = JSON.parse(status);
+    } catch {
+      return false;
+    }
+  }
+  if (!status || typeof status !== "object") return false;
+  const { scheduled_absence: scheduled, expires_at: expires } = status as { scheduled_absence?: unknown; expires_at?: unknown };
+  if (scheduled !== true) return false;
+  const until = typeof expires === "string" ? Date.parse(expires) : NaN;
+  return Number.isNaN(until) || until > now;
+}
+
 export interface Chat {
   /** Channel id from team and channel names. */
   resolveChannel(team: string, channel: string): Promise<string>;
@@ -53,6 +79,8 @@ export interface Chat {
   userExists(username: string): Promise<boolean>;
   /** Id of the user of that username, or null if there is none. */
   userId(username: string): Promise<string | null>;
+  /** A user's current username, and whether they are away for a while; null if gone or deactivated. */
+  presence(userId: string): Promise<Presence | null>;
 }
 
 interface MmPost {
@@ -218,6 +246,19 @@ export class KChat implements Chat {
 
   async userExists(username: string): Promise<boolean> {
     return (await this.userId(username)) !== null;
+  }
+
+  async presence(userId: string): Promise<Presence | null> {
+    let user: { username: string; delete_at?: number; props?: { customStatus?: unknown } };
+    try {
+      user = await this.request("GET", `/users/${encodeURIComponent(userId)}`);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) return null;
+      throw err;
+    }
+    if (user.delete_at) return null;
+    const { status } = await this.request<{ status: string }>("GET", `/users/${encodeURIComponent(userId)}/status`);
+    return { username: user.username, absent: status === "ooo" || scheduledAbsence(user.props?.customStatus, Date.now()) };
   }
 
   async userId(username: string): Promise<string | null> {
