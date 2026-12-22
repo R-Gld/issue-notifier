@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { buildConfig, type Config } from "../src/config.ts";
 import type { GhIssue, HistoryEvent, IssueSnapshot, LinkedPr } from "../src/domain.ts";
 import type { GitHubApi, IssueLookup, OpenPr, PrActivity } from "../src/github.ts";
+import { HttpError } from "../src/http.ts";
 import { PostMissingError, type Chat, type ChatPost } from "../src/kchat.ts";
 
 export const REPO = "acme/widgets";
@@ -89,7 +90,7 @@ export class FakeChat implements Chat {
   }
 
   async createEmoji(name: string, _png: Uint8Array<ArrayBuffer>): Promise<void> {
-    if (this.denyEmojis) throw new Error("403 forbidden");
+    if (this.denyEmojis) throw new HttpError(403, "forbidden", "/emoji");
     this.emojis.add(name);
   }
 

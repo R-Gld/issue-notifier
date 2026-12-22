@@ -18,7 +18,12 @@ const github = new GitHub(
   config.github.token,
   { get: (url) => store.httpCached(url), set: (url, etag, body) => store.setHttpCached(url, etag, body) },
 );
-const icons = await resolveIcons(config.icons, kchat);
+// kChat unreachable at startup (network, outage): exit, to start over once it answers again,
+// instead of running with standard emojis while the octicons are there.
+const icons = await resolveIcons(config.icons, kchat).catch((err: unknown) => {
+  log.error("cannot reach kChat to check the custom emojis: check kchat.url and the network", { err });
+  process.exit(1);
+});
 const prs = config.pullRequests ? new PrFollowUp(config, store, kchat, github, { icons }) : undefined;
 const notifier = new Notifier(config, store, kchat, github, { icons, prs });
 await notifier.resolveRepos();

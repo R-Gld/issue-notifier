@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMOJI_ICONS, GITHUB_EMOJIS, resolveIcons } from "../src/icons.ts";
+import { HttpError } from "../src/http.ts";
 import { Renderer } from "../src/render.ts";
 import { FakeChat, fixture } from "./helpers.ts";
 import { toSnapshot } from "../src/domain.ts";
@@ -46,15 +47,33 @@ describe("icons", () => {
     const chat = new FakeChat();
     vi.spyOn(chat, "createEmoji").mockImplementation(async (name) => {
       chat.emojis.add(name);
-      throw new Error("400 already exists");
+      throw new HttpError(400, "already exists", "/emoji");
     });
     expect((await resolveIcons("github", chat, () => new Uint8Array(1))).issueDeleted).toBe(":gh-trash:");
   });
 
-  it("falls back when the server cannot be asked", async () => {
+  it("throws instead of falling back when the server cannot be reached or fails", async () => {
+    for (const err of [new TypeError("fetch failed"), new HttpError(502, "bad gateway", "/emoji"), new HttpError(429, "slow down", "/emoji")]) {
+      const reading = new FakeChat();
+      vi.spyOn(reading, "emojiExists").mockRejectedValue(err);
+      await expect(resolveIcons("github", reading)).rejects.toBe(err);
+      const creating = new FakeChat();
+      vi.spyOn(creating, "createEmoji").mockRejectedValue(err);
+      await expect(resolveIcons("github", creating, () => new Uint8Array(1))).rejects.toBe(err);
+    }
+    // Down again when checking whether someone else created it meanwhile.
+    const flaky = new FakeChat();
+    flaky.denyEmojis = true;
+    vi.spyOn(flaky, "emojiExists").mockResolvedValueOnce(false).mockRejectedValue(new TypeError("fetch failed"));
+    await expect(resolveIcons("github", flaky, () => new Uint8Array(1))).rejects.toThrow("fetch failed");
+  });
+
+  it("says why an octicon is missing only when the server refused it", async () => {
+    const warn = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const chat = new FakeChat();
-    vi.spyOn(chat, "emojiExists").mockRejectedValue(new Error("down"));
-    expect(await resolveIcons("github", chat)).toEqual(EMOJI_ICONS);
+    chat.denyEmojis = true;
+    expect(await resolveIcons("github", chat, () => new Uint8Array(1))).toBe(EMOJI_ICONS);
+    expect(warn.mock.calls.filter(([l]) => String(l).includes("cannot create custom emoji"))).toHaveLength(new Set(Object.values(GITHUB_EMOJIS)).size);
   });
 
   it("reads the shipped images", async () => {
