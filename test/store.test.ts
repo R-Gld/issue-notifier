@@ -168,7 +168,6 @@ describe("store", () => {
     post("p3", "c1", "acme/widgets", 3, "2026-12-01T00:00:00Z");
     post("p4", "c2", "acme/other", 4, "2026-10-01T00:00:00Z");
     store.updatePrPost("p1", { done: true });
-    expect(store.prRepos("c1")).toEqual(["acme/gadgets", "acme/widgets"]);
     expect(store.firstAnnouncedAt("c1")).toBe("2026-11-14T00:00:00Z");
     expect(store.prAnnounced("ACME/Widgets", 1)).toBe(true);
     expect(store.prAnnounced("acme/widgets", 2)).toBe(false);

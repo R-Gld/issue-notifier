@@ -107,7 +107,7 @@ const fileSchema = z.object({
               channel: z.string().min(1),
               kchatTeam: z.string().min(1).optional(),
               locale: z.enum(LOCALES).optional(),
-              /** The repositories whose PRs the channel announces; unset, any. */
+              /** The repositories whose PRs the channel announces; unset, those of `repos`. */
               repos: z.array(z.string().regex(/^[\w.-]+\/[\w.-]+$/, "expected owner/name")).min(1).optional(),
             }),
           ]),
@@ -158,8 +158,11 @@ export interface PrChannelConfig {
   kchatTeam: string;
   channel: string;
   locale: Locale;
-  /** Repositories whose PRs it follows, lower case; null for any announced. */
-  repos: string[] | null;
+  /**
+   * Repositories whose PRs it follows, lower case; by default the configured ones. Never any PR the
+   * token can read: anyone in the channel could then learn about PRs of repositories they cannot see.
+   */
+  repos: string[];
 }
 
 export interface PrConfig {
@@ -221,7 +224,7 @@ export function buildConfig(file: unknown, env: NodeJS.ProcessEnv): Config {
             kchatTeam: c.kchatTeam ?? f.kchat.team,
             channel: c.channel,
             locale: c.locale ?? f.locale,
-            repos: c.repos?.map((r) => r.toLowerCase()) ?? null,
+            repos: (c.repos ?? f.repos.map((r) => r.repo)).map((r) => r.toLowerCase()),
           })),
         }
       : null,

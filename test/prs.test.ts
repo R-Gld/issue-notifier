@@ -1378,14 +1378,21 @@ describe("PrFollowUp, edge cases", () => {
     });
 
     it("stops following what it recorded before its repositories were set", async () => {
-      const other = chat.say(CHANNEL, "u-rob", OTHER, MONDAY);
-      // A later post: the next scan reads on from there, not the announcement again.
-      chat.say(CHANNEL, "u-rob", "hello", MONDAY + 1000);
+      // Recorded by a version that followed any PR the token could read.
+      store.upsertPrPost({ postId: "old", channelId: CHANNEL, repo: "acme/elsewhere", number: 9, poster: "rob.dev", mentions: [], announcedAt: at(MONDAY), eventsAt: at(MONDAY) });
       github.activity.set("acme/elsewhere#9", activity({ author: "rob-dev" }));
       await setup().sweep({ remind: false });
-      expect(store.activePrPosts(CHANNEL).map((p) => p.postId)).toEqual([other.id]);
-      await scoped().sweep({ remind: false });
       expect(store.activePrPosts(CHANNEL)).toEqual([]);
+      expect(chat.reactionsOf("old")).toEqual([]);
+    });
+
+    it("by default, follows only the configured repositories' PRs", async () => {
+      // Someone links a PR of a repository the token reads but they may not: nothing is told about it.
+      const other = chat.say(CHANNEL, "u-rob", OTHER, MONDAY);
+      github.activity.set("acme/elsewhere#9", activity({ author: "rob-dev", reviews: [review("alice-dev", "approved", at(MONDAY))] }));
+      await setup().sweep({ remind: false });
+      expect(store.prPost(other.id)).toBeNull();
+      expect(chat.reactionsOf(other.id)).toEqual([]);
     });
 
     it("looks for unannounced PRs in its repositories, even never announced ones", async () => {
