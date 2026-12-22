@@ -78,7 +78,7 @@ reconcile:
 # pullRequests:
 #   channels:
 #     - channel: desktop-prs
-#       repos: [my-org/desktop]   # repositories it announces (default: any)
+#       repos: [my-org/desktop]   # repositories it announces (default: those under repos above)
 #     # - channel: hardware-prs
 #     #   kchatTeam: other-team
 #     #   locale: fr

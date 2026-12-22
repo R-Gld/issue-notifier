@@ -42,7 +42,8 @@ describe("config", () => {
     });
     expect(config.pullRequests).toEqual({
       channels: [
-        { kchatTeam: "acme", channel: "desktop-prs", locale: "fr", repos: null },
+        // By default, the configured repositories: never any PR the token can read.
+        { kchatTeam: "acme", channel: "desktop-prs", locale: "fr", repos: ["acme/widgets"] },
         { kchatTeam: "hardware", channel: "hw-prs", locale: "en", repos: ["acme/firmware", "acme/boards"] },
       ],
       remindAfterDays: 3,

@@ -24,6 +24,16 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/**
+ * The client's address: the last X-Forwarded-For entry, the one the reverse proxy added. Those
+ * before it are whatever the client sent.
+ */
+const clientIp = (req: IncomingMessage): string | undefined => {
+  // Node joins repeated X-Forwarded-For headers into one, comma-separated.
+  const forwarded = req.headers["x-forwarded-for"];
+  return (typeof forwarded === "string" ? forwarded.split(",").at(-1)!.trim() : "") || req.socket.remoteAddress;
+};
+
 const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /**
@@ -53,7 +63,7 @@ export function createApp(deps: {
       const token = form.get("token") ?? "";
       // Every token is compared, so the time taken tells nothing of which one is close.
       if (!deps.command.tokens.map((t) => sameToken(token, t)).includes(true)) {
-        log.warn("invalid slash command token", { ip: req.headers["x-forwarded-for"] ?? req.socket.remoteAddress });
+        log.warn("invalid slash command token", { ip: clientIp(req) });
         return send(401, "invalid token");
       }
       const userId = form.get("user_id");
@@ -79,7 +89,7 @@ export function createApp(deps: {
 
     const signature = req.headers["x-hub-signature-256"];
     if (typeof signature !== "string" || !(await verify(deps.secret, body, signature).catch(() => false))) {
-      log.warn("invalid webhook signature", { ip: req.headers["x-forwarded-for"] ?? req.socket.remoteAddress });
+      log.warn("invalid webhook signature", { ip: clientIp(req) });
       return send(401, "invalid signature");
     }
 

@@ -56,6 +56,17 @@ describe("webhook endpoint", () => {
     expect(chat.posts).toEqual([]);
   });
 
+  it("logs the address the proxy saw, not one the client forged", async () => {
+    const warn = vi.mocked(process.stderr.write);
+    const ips = () => warn.mock.calls.map(([l]) => JSON.parse(String(l))).filter((l) => l.msg === "invalid webhook signature").map((l) => l.ip);
+    const raw = JSON.stringify(opened);
+    const headers = { "x-github-event": "issues", "x-hub-signature-256": "sha256=00" };
+    await fetch(`${base}/webhook`, { method: "POST", body: raw, headers: { ...headers, "x-forwarded-for": "6.6.6.6, 203.0.113.7" } });
+    await fetch(`${base}/webhook`, { method: "POST", body: raw, headers: { ...headers, "x-forwarded-for": " " } });
+    await fetch(`${base}/webhook`, { method: "POST", body: raw, headers });
+    expect(ips()).toEqual(["203.0.113.7", "127.0.0.1", "127.0.0.1"]);
+  });
+
   it("accepts a signed event and ignores redeliveries", async () => {
     expect((await deliver(opened, { delivery: "d1" })).status).toBe(202);
     expect((await deliver(opened, { delivery: "d1" })).status).toBe(200);

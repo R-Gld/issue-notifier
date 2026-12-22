@@ -295,7 +295,7 @@ export class PrFollowUp {
    */
   private async announcement(channel: PrChannelConfig, post: ChatPost): Promise<ReturnType<typeof parseAnnouncement>> {
     const parsed = parseAnnouncement(post.message);
-    const links = prLinks(post.message).filter((l) => !channel.repos || channel.repos.includes(l.repo));
+    const links = prLinks(post.message).filter((l) => channel.repos.includes(l.repo));
     if (!parsed || !links.length) return null;
     if (links.length > 1) {
       const poster = (await this.chat.username(post.userId)).toLowerCase();
@@ -341,7 +341,7 @@ export class PrFollowUp {
   private async sync(channel: PrChannelConfig, post: PrPostRow, remind: boolean): Promise<void> {
     const at = { channel: channel.channel, pr: `${post.repo}#${post.number}`, postId: post.postId };
     // Recorded before the channel's repositories were set: no longer the channel's.
-    if (channel.repos && !channel.repos.includes(post.repo)) {
+    if (!channel.repos.includes(post.repo)) {
       log.info("announced pull request outside the channel's repositories, no longer followed", at);
       return this.store.updatePrPost(post.postId, { done: true });
     }
@@ -550,7 +550,7 @@ export class PrFollowUp {
     for (const channel of this.config.pullRequests?.channels ?? []) {
       const channelId = await this.chat.resolveChannel(channel.kchatTeam, channel.channel);
       const since = this.store.firstAnnouncedAt(channelId);
-      for (const repo of channel.repos ?? this.store.prRepos(channelId)) if (since && (!repos.has(repo) || since < repos.get(repo)!)) repos.set(repo, since);
+      for (const repo of channel.repos) if (since && (!repos.has(repo) || since < repos.get(repo)!)) repos.set(repo, since);
     }
     const lists = await mapLimit([...repos], STATUS_CONCURRENCY, ([repo]) => this.github.openPullRequests(repo));
     return [...repos].flatMap(([repo, since], i) =>
