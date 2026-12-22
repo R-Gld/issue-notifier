@@ -96,6 +96,12 @@ export interface Messages {
     /** How long the PR has been waiting, in business days. */
     waiting: (days: number) => string;
     state: Record<PrWait | "draft", string>;
+    /** Approved, but conflicting or with a failed CI. */
+    blocked: string;
+    /** Next to the state: the PR conflicts with its base branch. */
+    conflict: string;
+    /** Next to the state: a check failed on its last commit. */
+    ciFailed: string;
     /** Ephemeral answer in the channel where the command was typed. */
     sent: string;
     failed: string;
@@ -124,8 +130,8 @@ export interface Messages {
     /** Ephemeral answer to an argument the command does not take. */
     usage: (command: string) => string;
   };
-  /** The 🆙 posted under a PR announcement that waits, with the people it waits on. */
-  prReminder: (wait: PrWait, mentions: string) => string;
+  /** The 🆙 posted under a PR announcement that waits, with the people it waits on; `blocked`: approved, not mergeable. */
+  prReminder: (wait: PrWait, mentions: string, blocked: boolean) => string;
   /** Pull request statistics: the monthly report of a channel, and one's own. */
   prStats: {
     title: (month: string) => string;
@@ -237,6 +243,9 @@ const en = (i: Icons): Messages => ({
       merge: "✅ approved, ready to merge",
       draft: "📝 draft",
     },
+    blocked: "✅ approved, to fix before merging",
+    conflict: "conflicts",
+    ciFailed: "CI failed",
     sent: "📬 Your pull request status is in your direct messages.",
     failed: "⚠️ Could not read the pull requests' status, try again in a moment.",
     rateLimited: (at) => `⏳ GitHub is limiting the bot's requests for now (rate limit): try again ${at ? `after ${at}` : "later"}.`,
@@ -262,13 +271,13 @@ const en = (i: Icons): Messages => ({
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge enabled by ${by}`,
   prMergedBy: (by) => `${i.prMerged} Merged by ${by}`,
   prClosedBy: (by) => `${i.prClosed} Closed without merge by ${by}`,
-  prReminder: (wait, mentions) =>
+  prReminder: (wait, mentions, blocked) =>
     `🆙 ${mentions ? `${mentions} ` : ""}${
       {
         review: "this PR is waiting for a review",
         rereview: "new changes are waiting for a review",
         changes: "review comments are waiting to be addressed",
-        merge: "this PR is approved and ready to merge",
+        merge: blocked ? "this PR is approved, its conflicts or its CI are left to fix" : "this PR is approved and ready to merge",
       }[wait]
     }`,
 });
@@ -368,6 +377,9 @@ const fr = (i: Icons): Messages => ({
       merge: "✅ approuvée, prête à être mergée",
       draft: "📝 draft",
     },
+    blocked: "✅ approuvée, à corriger avant le merge",
+    conflict: "en conflit",
+    ciFailed: "CI en échec",
     sent: "📬 L'état de tes PR t'attend en message privé.",
     failed: "⚠️ Impossible de lire l'état des PR, réessaie dans un instant.",
     rateLimited: (at) => `⏳ GitHub limite pour l'instant les requêtes du bot (rate limit) : réessaie ${at ? `après ${at}` : "plus tard"}.`,
@@ -393,13 +405,13 @@ const fr = (i: Icons): Messages => ({
   prAutoMergeBy: (by) => `${i.prAutoMerge} Auto-merge activé par ${by}`,
   prMergedBy: (by) => `${i.prMerged} Mergée par ${by}`,
   prClosedBy: (by) => `${i.prClosed} Fermée sans merge par ${by}`,
-  prReminder: (wait, mentions) =>
+  prReminder: (wait, mentions, blocked) =>
     `🆙 ${mentions ? `${mentions} ` : ""}${
       {
         review: "cette PR attend une review",
         rereview: "de nouvelles modifications attendent une review",
         changes: "des commentaires de review attendent d'être traités",
-        merge: "cette PR est approuvée, elle peut être mergée",
+        merge: blocked ? "cette PR est approuvée, il reste ses conflits ou sa CI à corriger" : "cette PR est approuvée, elle peut être mergée",
       }[wait]
     }`,
 });

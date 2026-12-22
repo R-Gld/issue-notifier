@@ -160,13 +160,24 @@ describe("addBusinessDays", () => {
 });
 
 describe("businessDaysBetween", () => {
-  it("counts whole business days", () => {
-    const from = "2026-12-11T09:00:00Z"; // Friday
-    expect(businessDaysBetween(from, new Date("2026-12-11T17:00:00Z"), TZ)).toBe(0);
-    expect(businessDaysBetween(from, new Date("2026-12-14T08:59:59Z"), TZ)).toBe(0);
-    expect(businessDaysBetween(from, new Date("2026-12-14T09:00:00Z"), TZ)).toBe(1);
+  it("counts business days by date, whatever the time", () => {
+    const from = "2026-12-11T11:25:00Z"; // Friday, 12:25 in Zurich
+    expect(businessDaysBetween(from, new Date("2026-12-11T22:59:59Z"), TZ)).toBe(0);
+    expect(businessDaysBetween(from, new Date("2026-12-12T12:00:00Z"), TZ)).toBe(0); // Saturday
+    expect(businessDaysBetween(from, new Date("2026-12-13T22:59:59Z"), TZ)).toBe(0); // Sunday, 23:59
+    expect(businessDaysBetween(from, new Date("2026-12-13T23:00:00Z"), TZ)).toBe(1); // Monday, 0:00
+    // Tuesday morning: Monday and Tuesday, before the time it started.
+    expect(businessDaysBetween(from, new Date("2026-12-15T08:00:00Z"), TZ)).toBe(2);
     expect(businessDaysBetween(from, new Date("2026-12-18T10:00:00Z"), TZ)).toBe(5);
     expect(businessDaysBetween(from, new Date("2030-01-01T00:00:00Z"), TZ)).toBe(365);
+    expect(businessDaysBetween(from, new Date("2026-12-10T12:00:00Z"), TZ)).toBe(0); // before
+  });
+
+  it("goes by the local date, across a time change", () => {
+    // Friday 23:30 UTC is Saturday 0:30 in Zurich: Monday is the first business day after it.
+    expect(businessDaysBetween("2026-12-11T23:30:00Z", new Date("2026-12-14T06:00:00Z"), TZ)).toBe(1);
+    // From before to after the switch to summer time (29 March 2026).
+    expect(businessDaysBetween("2026-03-27T22:30:00Z", new Date("2026-03-30T22:30:00Z"), TZ)).toBe(2);
   });
 });
 
@@ -280,6 +291,14 @@ describe("PrFollowUp", () => {
     await prs.sweep({ remind: true });
     expect(chat.replies(post.id)).toEqual(["🆙 @rob.dev cette PR est approuvée, elle peut être mergée"]);
     expect(chat.reactionsOf(post.id)).toEqual(["white_check_mark"]);
+  });
+
+  it("tells the author what is left when an approved PR is not mergeable", async () => {
+    const post = chat.say(CHANNEL, "u-rob", LINK, MONDAY);
+    setPr({ reviews: [review("alice-dev", "approved", "2026-12-14T09:00:00Z")], conflict: true });
+    now = days(2);
+    await prs.sweep({ remind: true });
+    expect(chat.replies(post.id)).toEqual(["🆙 @rob.dev cette PR est approuvée, il reste ses conflits ou sa CI à corriger"]);
   });
 
   it("asks reviewers again once the author acted, without pinging the author", async () => {
@@ -1006,6 +1025,21 @@ describe("PrFollowUp, edge cases", () => {
           ].join("\n"),
         ].join("\n\n"),
       );
+    });
+
+    it("shows conflicts and failed CI next to where a PR stands, and approved ones as not ready", async () => {
+      announce(1, "u-jane", MONDAY, "@rob.dev");
+      announce(2, "u-jane", MONDAY, "@rob.dev");
+      announce(3, "u-jane", MONDAY, "@rob.dev");
+      const approved = [review("rob-dev", "approved", at(MONDAY + DAY))];
+      setAs(1, { author: "jane-gh", reviews: approved, conflict: true, ciFailed: true });
+      setAs(2, { author: "jane-gh", reviews: approved, ciFailed: true });
+      setAs(3, { author: "jane-gh", conflict: true });
+      await prs.sweep({ remind: false });
+      const status = await plainStatus(prs, "jane.doe");
+      expect(status).toContain("PR 1 · ✅ approuvée, à corriger avant le merge depuis 2 jours ouvrés · ⚠️ en conflit · ❌ CI en échec");
+      expect(status).toContain("PR 2 · ✅ approuvée, à corriger avant le merge depuis 2 jours ouvrés · ❌ CI en échec");
+      expect(status).toContain("PR 3 · 👀 en attente de review depuis 3 jours ouvrés · ⚠️ en conflit");
     });
 
     it("finds reviewers through the team, and my PRs through the team before the announcer", async () => {
